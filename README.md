@@ -288,6 +288,24 @@ task argo-drift                    # before trusting any of it: is heap-k8s/ sti
 
 `task argo` publishes the working tree, so an edit under `heap-k8s/` and a `task argo` is the lab's merge, and `git restore heap-k8s` (`git clean` for new files) with another `task argo` is the revert. 4.6 (the sealed-secrets key backup), 4.8 and the Phase 5 loop (5.a to 5.f, with the stand-ins under `manifests/old/` as the apps to move) run the same way. `task argo SOURCE=upstream` is the check that Heap's repo, as committed, would go green; until findings 1, 2 and 5 are fixed there, it won't.
 
+## heap-client: all-aboard against Heap itself
+
+A fourth VM that isn't part of the lab. heap-client is a Recurser's Linux laptop, an Ubuntu 24.04 desktop (Xfce, Firefox) on Lima's default NAT, and its job is to run [all-aboard](https://github.com/IanEff/all-aboard)'s installer from scratch against the real crosby. It's the one place this repo points at Heap (CLAUDE.md, invariant 7). It never talks to the lab's VMs, and `up`, `snap`, `down` and `destroy` never touch it.
+
+It has nothing the installer is meant to provide: no kubectl, kubelogin, krew, Homebrew, unzip, `~/.kube` or `~/.local/bin`. Its one Heap setting is `HEAP_CA_DATA` in `/etc/profile.d/heap-lab.sh`, and only while all-aboard's `install.sh` has an empty `HEAP_CA_DATA_DEFAULT`. `scripts/client.sh` takes the CA from k3s's unauthenticated `/cacerts` and checks it against `HEAP_CA_SHA256` (`config/heap-lab.env`) first. Once the CA is pasted into `install.sh`, the file goes and the client carries no Heap settings at all. The server is the installer's own default, `https://k8s.cluster.recurse.com:6443`, which resolves to crosby alone and is in crosby's certificate. `crosby.cluster.recurse.com` isn't.
+
+Heap's API answers only on RC's network. The client gets there through the Mac, so it works at the hub and stops working when a VPN holds the Mac's default route: ProtonVPN did, on 2026-11-25, and every connection to 6443 timed out until it was quit. The tailnet (headscale.batchmate.cloud) doesn't help, because no node on it routes Heap's /27.
+
+```sh
+task client                  # first run: Xfce and Firefox, then a copy of the disk; a window opens
+task client-site             # another terminal: ALL_ABOARD_REPO's public/ as http://host.lima.internal:8419/
+# browser flow: in the window, open that address in Firefox and paste its command into a terminal
+# device flow:  task client-ssh, then the same command (all-aboard sees SSH_CONNECTION and picks it)
+task client-reset            # back to before the installer ran; tokens and kubeconfig gone
+```
+
+`task client-site` serves the working tree, uncommitted edits included, so the page's commands carry its own address, as they will on disco. The login is real: batchmate.id, recurse.com, your RC account, and whatever crosby's RBAC gives `rc:<your id>`.
+
 ## Tasks
 
 | Task | Does |
@@ -304,6 +322,7 @@ task argo-drift                    # before trusting any of it: is heap-k8s/ sti
 | `task argo [SOURCE=lab\|upstream]` / `task argo-status` / `task argo-ui` | Phase 4: publish `heap-k8s/` (or all of `HEAP_K8S`) from broome, then bootstrap Argo CD or refresh it; list Applications; the UI on localhost:8080 |
 | `task argo-drift` | `heap-k8s/` against `HEAP_K8S`: upstream commits since the mirror (fails if any), the diff, what's left out |
 | `task oidc` / `task whoami` / `task whoami-device` | batchmate.id logins: check the API servers, write `.state/kube/login.yaml`, configure Argo CD, apply `LAB_OIDC_ADMINS`; `kubectl auth whoami` as yourself, with a browser or through the device flow |
+| `task client` / `task client-site` / `task client-ssh` / `task client-reset` / `task client-destroy` | heap-client, all-aboard against Heap itself: create or start it, serve the site, shell over ssh, put it back to before the installer, delete it |
 | `task watch` | Disruption probe until Ctrl-C, then outages per target |
 | `task canary [CLUSTER=new\|old\|delete-new\|delete-old]` | The probe's target app |
 | `task data-check` / `task data-record` | `/data` unchanged since the baseline |
@@ -334,6 +353,7 @@ The same netplan file puts each node's IPv6 address on eth0 (`LAB_IPV6_<NODE>`, 
 ```
 config/heap-lab.env      every value: HEAP_REPO, stage, sizes, addresses, versions (.env overrides)
 lima/node.yaml           the VM template; address and hostname are parameters
+lima/client.yaml         heap-client: a desktop and Firefox, nothing else (scripts/client.sh)
 inventory/               hosts.yml shaped like cluster-config's, group_vars, host_vars
 playbooks/base.yml       configure.yml's roles plus Heap's hand edits and leftovers
 playbooks/old.yml        the old cluster and crosby's experiment
@@ -346,8 +366,9 @@ bin/                     new, old, crosby: kubectl per cluster
                          heap-k8s*/ (what argo.sh last published; argo-drift's upstream clone) (gitignored)
 .snapshots/              whole-lab snapshots (gitignored; destroy removes them)
 .cache/collections/      cluster-config's Ansible collections (gitignored; kept)
+.cache/client-fresh/     heap-client's disk before the installer ran, for task client-reset (gitignored; kept)
 ```
 
 ## Host changes
 
-None outside the repo and Lima's own directories: the three instances and the `heap-broome-data` disk under `~/.lima`. `~/.ssh/config` and `~/.kube/config` aren't touched. It needs about 12 GiB of free memory for the default sizes; on a 32 GiB laptop that leaves room for everything else.
+None outside the repo and Lima's own directories: the three instances and the `heap-broome-data` disk under `~/.lima`, plus `heap-client` (3 GiB) once `task client` has run. `~/.ssh/config` and `~/.kube/config` aren't touched. It needs about 12 GiB of free memory for the default sizes; on a 32 GiB laptop that leaves room for everything else.

@@ -4,7 +4,7 @@ heap-lab is three Lima VMs standing in for RC's Heap cluster, so cluster-config'
 
 ## Commands
 
-`task up [STAGE=old|new]` · `task status` · `task snap NAME=` · `task restore NAME=` · `task card NODE=` · `task k3s -- <args>` · `task watch` · `task oidc` · `task whoami` · `task destroy FORCE=1`. `task --list` for the rest. `LAB_MERCER=1` before `task up` (or in `.env`) adds mercer as a fourth VM; every later command needs it too, or the scripts see three nodes. Login secrets live only in `.env`; never print them, never pass them on a command line. Inside the repo, direnv sets `KUBECONFIG`; `new`, `old` and `crosby` in `bin/` are kubectl per cluster.
+`task up [STAGE=old|new]` · `task status` · `task snap NAME=` · `task restore NAME=` · `task card NODE=` · `task k3s -- <args>` · `task watch` · `task oidc` · `task whoami` · `task destroy FORCE=1`. `task client` / `task client-site` / `task client-reset` for heap-client (invariant 7). `task --list` for the rest. `LAB_MERCER=1` before `task up` (or in `.env`) adds mercer as a fourth VM; every later command needs it too, or the scripts see three nodes. Login secrets live only in `.env`; never print them, never pass them on a command line. Inside the repo, direnv sets `KUBECONFIG`; `new`, `old` and `crosby` in `bin/` are kubectl per cluster.
 
 ## Invariants
 
@@ -14,7 +14,7 @@ heap-lab is three Lima VMs standing in for RC's Heap cluster, so cluster-config'
 4. **One NIC on user-v2, carrying both families.** Don't add a second network; Cilium's device autodetection is part of what's being tested (D-17). Don't change the DHCP address on eth0: Lima's ssh is forwarded to it. IPv6 between nodes works only because `heap-lab-ndp` (in `lima/node.yaml`) sends eth0's IPv6 multicast as broadcast; take it out and neighbour discovery stops.
 5. **Nothing outside the repo and `~/.lima`.** No edits to `~/.ssh/config` or `~/.kube/config`.
 6. **`heap-k8s/` is a mirror of recursecenter/heap-k8s at `HEAP_K8S_MIRRORED`.** Upstream's bytes except Heap's values (placeholders, filled by `heap_k8s_render`) and the deltas marked `heap-lab:` and listed in `heap-k8s/README.md`. A new delta needs a reason Heap's repo can't go green on the lab, a marker, and a row there; a fix heap-k8s needs is also a finding in the README. Re-mirror when `task argo-drift` fails.
-7. **Never point the lab at Heap.** Inventory names end in `.heap-lab` and resolve only through `.state/ssh_config`. Don't add `cluster.recurse.com` names or the real inventory. The lab's IPv6 is a ULA /64 (`LAB_IPV6_PREFIX`); don't put Heap's `2602:fb65:0:90::/64` on a VM.
+7. **Never point the lab at Heap.** Inventory names end in `.heap-lab` and resolve only through `.state/ssh_config`. Don't add `cluster.recurse.com` names or the real inventory. The lab's IPv6 is a ULA /64 (`LAB_IPV6_PREFIX`); don't put Heap's `2602:fb65:0:90::/64` on a VM. The one exception is heap-client (`lima/client.yaml`, `scripts/client.sh`): a Recurser's laptop that runs all-aboard against the real crosby as a logged-in person. It stays off `user-v2`, never talks to the lab's VMs, holds no admin credential, and nothing in the lab's scripts or inventory refers to it.
 
 ## Gotchas already paid for
 

@@ -120,6 +120,29 @@ tasks:
     interactive: true
     cmds: ['KUBECONFIG=.state/kube/login.yaml kubectl --context heap-lab-device auth whoami']
 
+  # ── heap-client: a Recurser's laptop, for all-aboard against Heap itself ───
+  client:
+    desc: "Create or start heap-client (Xfce, Firefox, no kube tools) for all-aboard against Heap; a window opens"
+    cmds: [scripts/client.sh up]
+
+  client-site:
+    desc: "Serve ALL_ABOARD_REPO's public/ to heap-client as http://host.lima.internal:LAB_CLIENT_SITE_PORT/ until Ctrl-C"
+    interactive: true
+    cmds: [scripts/client.sh site]
+
+  client-ssh:
+    desc: "Shell on heap-client over ssh, where all-aboard picks the device flow"
+    interactive: true
+    cmds: ['limactl shell --workdir "~" heap-client bash --login']
+
+  client-reset:
+    desc: heap-client back to before the installer ran (no kubectl, kubelogin, ~/.kube or tokens)
+    cmds: [scripts/client.sh reset]
+
+  client-destroy:
+    desc: Delete heap-client
+    cmds: [scripts/client.sh destroy]
+
   # ── Instruments ────────────────────────────────────────────────────────────
   watch:
     desc: "Probe APIs and Ingress every second until Ctrl-C, then print outages. Run in its own terminal."
