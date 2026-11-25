@@ -133,7 +133,9 @@ tasks:
   client-ssh:
     desc: "Shell on heap-client over ssh, where all-aboard picks the device flow"
     interactive: true
-    cmds: ['limactl shell --workdir "~" heap-client bash --login']
+    # --workdir "~" reaches the guest quoted, and `cd "~"` fails. Start at /,
+    # then cd to the guest user's own home.
+    cmds: ["limactl shell --workdir / heap-client bash -c 'cd && exec bash --login'"]
 
   client-reset:
     desc: heap-client back to before the installer ran (no kubectl, kubelogin, ~/.kube or tokens)
