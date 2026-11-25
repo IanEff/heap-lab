@@ -42,7 +42,7 @@ for n in $SERVERS; do
     on "$n" 'sudo grep -q "authentication-config=" /etc/rancher/k3s/config.yaml && sudo test -f /etc/rancher/k3s/authentication.yaml' \
         || error "$n has no OIDC config. Run: task k3s  (with LAB_OIDC_KUBECTL_CLIENT_ID in .env)"
 done
-info "${SERVERS} accept ${LAB_OIDC_ISSUER} tokens for ${LAB_OIDC_KUBECTL_CLIENT_ID}"
+info "Accepting ${LAB_OIDC_ISSUER} tokens for ${LAB_OIDC_KUBECTL_CLIENT_ID} on: ${SERVERS}"
 
 # ── 2. A kubeconfig that logs in ────────────────────────────────────────────
 LOGIN_KUBECONFIG="${KUBE_DIR}/login.yaml"
