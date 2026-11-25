@@ -33,7 +33,7 @@ crosby, greene and mercer have NVIDIA GPUs and carry the label `gpu=true`. Reque
 
 Uncomment `ingress.yaml` in your `kustomization.yaml` and set the host. cert-manager gets the certificate.
 
-Until the migration finishes, `*.recurse.cloud` still points at the old cluster, so ask in the #heap community cluster stream for an A record for your hostname first. NodePort and LoadBalancer Services aren't for community apps yet.
+Use a host under `k8s.cluster.recurse.com`, like `<name>.k8s.cluster.recurse.com`. The wildcard record already points at the cluster, so there's nothing to ask for. NodePort and LoadBalancer Services aren't for community apps yet.
 
 ## Secrets
 

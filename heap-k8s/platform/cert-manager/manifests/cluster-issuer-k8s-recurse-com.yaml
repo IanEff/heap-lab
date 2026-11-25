@@ -1,0 +1,41 @@
+# heap-lab: a self-signed stand-in for Heap's Let's Encrypt issuer. Same name,
+# wave and sync options, so every cert-manager.io/cluster-issuer annotation in
+# the repo works unchanged and the CRD ordering is still exercised. Heap's
+# proves names under k8s.cluster.recurse.com by DNS-01 in Route53, with
+# route53-credentials from cluster-config's platform-secrets.yml. The lab's
+# names resolve nowhere and its Route53 key is a placeholder, and every
+# rebuild would register a new ACME account.
+#
+# Heap's, at the commit in HEAP_K8S_MIRRORED:
+#
+#   spec:
+#     acme:
+#       server: https://acme-v02.api.letsencrypt.org/directory
+#       privateKeySecretRef:
+#         name: letsencrypt-k8s-recurse-com-account-key
+#       solvers:
+#         - selector:
+#             dnsZones:
+#               - ${LAB_K8S_DOMAIN}
+#           dns01:
+#             route53:
+#               region: us-east-1
+#               hostedZoneID: Z01742991WOZQ1TH331PL
+#               accessKeyIDSecretRef:
+#                 name: route53-credentials
+#                 key: access-key-id
+#               secretAccessKeySecretRef:
+#                 name: route53-credentials
+#                 key: secret-access-key
+#         - http01:
+#             ingress:
+#               ingressClassName: cilium
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-k8s-recurse-com
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  selfSigned: {}

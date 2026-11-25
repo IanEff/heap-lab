@@ -1,6 +1,6 @@
 # Single replicas everywhere; Heap is one small cluster.
 global:
-  domain: argocd.recurse.cloud
+  domain: argocd.${LAB_K8S_DOMAIN}
 
 notifications:
   enabled: false
@@ -12,20 +12,11 @@ configs:
 
   cm:
     # heap-lab: task argo-ui's port-forward, standing in for
-    # https://argocd.recurse.cloud. The lab's Argo CD client on batchmate.id
-    # has http://localhost:8080/auth/callback as its redirect, so they must match.
+    # https://argocd.k8s.cluster.recurse.com. The lab's Argo CD client on
+    # batchmate.id has http://localhost:8080/auth/callback as its redirect, so
+    # they must match.
     url: http://localhost:8080
     admin.enabled: true
-
-    # heap-lab: heap-k8s finding 2. Cilium's ingress runs on the host network
-    # and never fills in status.loadBalancer, so Argo CD's built-in Ingress
-    # check leaves every Ingress Progressing, platform/argocd's included, and
-    # root stops at wave -3. Patched into the live argocd-cm on 2026-11-17.
-    resource.customizations.health.networking.k8s.io_Ingress: |
-      hs = {}
-      hs.status = "Healthy"
-      hs.message = "Cilium's host-network ingress publishes no address"
-      return hs
 
     # Waves on child Applications only wait if Argo CD assesses Application
     # health, which it stopped doing by default in 1.8. Without this, the
@@ -42,18 +33,28 @@ configs:
       end
       return hs
 
+    # Cilium's ingress runs on each node's host network behind a ClusterIP
+    # Service (cluster-config's k3s role), so it never writes an address into
+    # an Ingress's status. Argo CD's built-in check waits for one and calls
+    # every Ingress Progressing forever, which stalls root's waves (argocd at
+    # -3, monitoring's Grafana at -1). An Ingress here is healthy once it
+    # exists.
+    resource.customizations.health.networking.k8s.io_Ingress: |
+      hs = {}
+      hs.status = "Healthy"
+      hs.message = "Cilium host-network ingress; no address is ever set"
+      return hs
+
     # Login through batchmate.id, the OIDC gateway in front of recurse.com
     # (D-21). No Dex. batchmate.id refuses any authorize request without PKCE,
     # confidential clients included, so enablePKCEAuthentication is required;
     # Argo CD 3.6's server-side login sends it. Rehearsed in heap-lab
-    # 2026-11-17. The secret still has to be sealed: a SealedSecret
-    # `argocd-oidc` (key clientSecret) labeled app.kubernetes.io/part-of=argocd,
-    # in a platform/argocd/manifests/ directory added as a third source.
+    # 2026-11-17. The secret is argocd/argocd-oidc (key clientSecret, labeled
+    # app.kubernetes.io/part-of=argocd), created from ansible-vault by
+    # cluster-config's platform-secrets.yml (D-26), never from this repo.
     oidc.config: |
       name: Recurse
       issuer: https://batchmate.id
-      # heap-lab: your own client, from .env. Its secret goes in Secret
-      # argocd-oidc, which task oidc creates.
       clientID: ${LAB_OIDC_ARGOCD_CLIENT_ID}
       clientSecret: $argocd-oidc:clientSecret
       requestedScopes: ["openid", "profile", "email"]
@@ -84,7 +85,7 @@ server:
     enabled: true
     ingressClassName: cilium
     annotations:
-      cert-manager.io/cluster-issuer: letsencrypt-prod
+      cert-manager.io/cluster-issuer: letsencrypt-k8s-recurse-com
     tls: true
 
 repoServer:

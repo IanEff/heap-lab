@@ -1,16 +1,16 @@
-# Publishes the app at https://<name>.recurse.cloud. Ask in the #heap community cluster stream for a DNS
-# record first: until the migration ends, *.recurse.cloud points at the old
-# cluster, so each app on the new one needs its own A record.
+# Publishes the app at https://<name>.${LAB_K8S_DOMAIN}. No DNS request:
+# *.${LAB_K8S_DOMAIN} already points at the cluster, and cert-manager
+# gets the certificate through Route53.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: hello
   annotations:
-    cert-manager.io/cluster-issuer: letsencrypt-prod
+    cert-manager.io/cluster-issuer: letsencrypt-k8s-recurse-com
 spec:
   ingressClassName: cilium
   rules:
-    - host: CHANGEME.recurse.cloud
+    - host: CHANGEME.${LAB_K8S_DOMAIN}
       http:
         paths:
           - path: /
@@ -22,5 +22,5 @@ spec:
                   name: http
   tls:
     - hosts:
-        - CHANGEME.recurse.cloud
+        - CHANGEME.${LAB_K8S_DOMAIN}
       secretName: hello-tls

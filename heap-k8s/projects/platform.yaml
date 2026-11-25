@@ -6,10 +6,10 @@ metadata:
   name: platform
   namespace: argocd
   annotations:
-    # heap-lab: heap-k8s finding 1. Without a wave the project is wave 0, and
-    # root deadlocks at wave -3 on an argocd Application whose project
-    # doesn't exist yet.
-    argocd.argoproj.io/sync-wave: "-4"
+    # Before every Application that names this project (platform/argocd is
+    # wave -3). Left at wave 0, root waits on an Application whose project
+    # doesn't exist yet, forever.
+    argocd.argoproj.io/sync-wave: "-10"
 spec:
   description: Shared components under platform/
   sourceRepos:

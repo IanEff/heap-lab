@@ -4,7 +4,7 @@
 # Cilium. Safe to re-run: it never upgrades Argo CD, because after the first run
 # Argo CD's own Application (platform/argocd) owns it.
 #
-#   KUBECONFIG=~/.kube/heap.yaml bootstrap/bootstrap.sh
+#   KUBECONFIG=~/.kube/heap.yaml DEPLOY_KEY=./key bootstrap/bootstrap.sh
 #
 # Needs kubectl, helm and yq.
 set -euo pipefail
@@ -34,6 +34,17 @@ else
     --namespace argocd --create-namespace \
     --values platform/argocd/values.yaml \
     --wait --timeout 10m
+fi
+
+if kubectl -n argocd get secret repo-heap-k8s >/dev/null 2>&1; then
+  echo "Repo credential repo-heap-k8s already exists; leaving it alone."
+else
+  : "${DEPLOY_KEY:?set DEPLOY_KEY to the private half of the deploy key; see bootstrap/README.md}"
+  kubectl -n argocd create secret generic repo-heap-k8s \
+    --from-literal=type=git \
+    --from-literal=url="$(yq '.spec.source.repoURL' bootstrap/root.yaml)" \
+    --from-file=sshPrivateKey="$DEPLOY_KEY"
+  kubectl -n argocd label secret repo-heap-k8s argocd.argoproj.io/secret-type=repository
 fi
 
 kubectl apply -f bootstrap/root.yaml

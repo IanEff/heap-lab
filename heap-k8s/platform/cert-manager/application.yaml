@@ -20,7 +20,7 @@ spec:
     - repoURL: ${LAB_GIT_URL}
       targetRevision: main
       ref: values
-    # The ClusterIssuer and the sealed Cloudflare token.
+    # The ClusterIssuers and the sealed Cloudflare token.
     - repoURL: ${LAB_GIT_URL}
       targetRevision: main
       path: platform/cert-manager/manifests
