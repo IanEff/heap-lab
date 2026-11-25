@@ -18,8 +18,10 @@ _TAG=client
 # shellcheck source=lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 VM=heap-client
-# In .cache/, not .state/: task destroy removes .state/ and leaves this VM.
+# In .cache/, not .state/: task destroy and rebuild remove .state/ and leave
+# this VM.
 FRESH="${CACHE_DIR}/client-fresh"
+LOG="${CACHE_DIR}/${VM}.start.log"
 INSTALLER="${ALL_ABOARD_REPO}/public/install.sh"
 SITE="http://host.lima.internal:${LAB_CLIENT_SITE_PORT}"
 
@@ -29,8 +31,9 @@ in_client() { limactl shell --workdir / "$VM" "$@"; }
 start() {
     [ "$(vm_status "$VM")" = Running ] && return 0
     step "Starting ${VM}"
-    limactl start -y --timeout 30m "$VM" >"${STATE_DIR}/${VM}.start.log" 2>&1 \
-        || { tail -20 "${STATE_DIR}/${VM}.start.log" >&2; error "${VM} failed to start. Log: .state/${VM}.start.log"; }
+    mkdir -p "${CACHE_DIR}"
+    limactl start -y --timeout 30m "$VM" >"$LOG" 2>&1 \
+        || { tail -20 "$LOG" >&2; error "${VM} failed to start. Log: ${LOG#"${LAB_ROOT}/"}"; }
 }
 
 stop() {
@@ -97,9 +100,10 @@ EOF
 }
 
 next_steps() {
-    info "Next. Serve the site:  task client-site   (another terminal)"
-    info "  Browser login: in the ${VM} window, Firefox on ${SITE}/, and its command in a terminal there"
-    info "  Device flow:   task client-ssh, then  curl -fsSL ${SITE}/install.sh | sh"
+    info "Next, against the live site:"
+    info "  Browser login: in the ${VM} window, Firefox on ${ALL_ABOARD_URL}/, and its command in a terminal there"
+    info "  Device flow:   task client-ssh, then  curl -fsSL ${ALL_ABOARD_URL}/install.sh | sh"
+    info "To test a working tree instead: task client-site, and ${SITE}/ in place of ${ALL_ABOARD_URL}/."
     info "task client-reset puts it back to before the installer ran."
 }
 
@@ -115,7 +119,7 @@ case "${1:-up}" in
                 --set ".images = [{\"location\": \"${IMAGE}\", \"arch\": \"${LIMA_ARCH}\"}]" \
                 "${LAB_ROOT}/lima/client.yaml" >/dev/null
             start
-            in_client test -f /var/lib/heap-lab/client-desktop || error "${VM}'s desktop didn't install. Log: .state/${VM}.start.log"
+            in_client test -f /var/lib/heap-lab/client-desktop || error "${VM}'s desktop didn't install. In the VM: sudo tail -40 /var/log/cloud-init-output.log; then task client-destroy and task client."
             stop
             step "Keeping a copy of ${VM}'s disk, for task client-reset"
             save_fresh
