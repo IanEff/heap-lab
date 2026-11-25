@@ -21,6 +21,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 export KUBECONFIG="${KUBE_DIR}/new.yaml"
 [ -f "$KUBECONFIG" ] || error "No new cluster yet (.state/kube/new.yaml)."
 command -v yq >/dev/null || error "yq not found (heap-k8s's bootstrap.sh needs it): brew install yq"
+command -v jq >/dev/null || error "jq not found: brew install jq"
 
 SOURCE="${1:-${LAB_ARGO_SOURCE}}"
 TREE="${STATE_DIR}/heap-k8s-tree"   # what gets published, rendered
@@ -75,7 +76,7 @@ esac
 heap_k8s_render "$TREE"
 
 # Invariant 7: nothing Argo CD applies may name Heap. Comments don't count.
-LEFT=$(_heap_k8s_yaml "$TREE" | xargs grep -nE 'cluster\.recurse\.com|23\.136\.216\.|github\.com/recursecenter/heap-k8s' \
+LEFT=$(_heap_k8s_yaml "$TREE" | xargs grep -nE 'cluster\.recurse\.com|23\.136\.216\.|github\.com[:/]recursecenter/heap-k8s' \
     | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)
 [ -z "$LEFT" ] || { echo "$LEFT" >&2; error "Heap addresses left after the lab's swaps. Add the new one to heap_k8s_placeholders (scripts/lib.sh)."; }
 
@@ -105,6 +106,21 @@ if new_kubectl -n argocd get application root >/dev/null 2>&1; then
     step "Asking Argo CD to refresh"
     new_kubectl -n argocd annotate applications --all argocd.argoproj.io/refresh=hard --overwrite >/dev/null
 else
+    # Heap's order (heap-k8s bootstrap/README.md): the Secrets heap-k8s names,
+    # from cluster-config's platform-secrets.yml, then bootstrap.sh.
+    step "platform-secrets.yml"
+    bash "${LAB_ROOT}/scripts/play.sh" platform-secrets.yml >/dev/null
+    # bootstrap.sh stores a deploy key for the private GitHub repo as Secret
+    # repo-heap-k8s, and leaves one that already exists alone. The lab's git
+    # server is plain HTTP with no key, so the lab makes that Secret itself:
+    # the repo's URL and nothing else. The lab's own instrument.
+    step "Repo credential repo-heap-k8s for ${LAB_GIT_URL}"
+    new_kubectl create namespace argocd --dry-run=client -o yaml | new_kubectl apply -f - >/dev/null
+    new_kubectl -n argocd create secret generic repo-heap-k8s \
+        --from-literal=type=git --from-literal=url="${LAB_GIT_URL}" \
+        --dry-run=client -o json \
+      | jq '.metadata.labels = {"argocd.argoproj.io/secret-type": "repository", "heap-lab/instrument": "repo-credential"}' \
+      | new_kubectl apply -f - >/dev/null
     # The repo's own script, unchanged. Its guard wants the API's URL; the lab's
     # guard is that KUBECONFIG is .state/kube/new.yaml.
     step "bootstrap/bootstrap.sh"

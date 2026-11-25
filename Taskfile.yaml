@@ -75,12 +75,12 @@ tasks:
     requires: {vars: [NODE]}
 
   card:
-    desc: "heap-migration.md's node card, b to m, with every check (NODE=greene, then crosby, ... broome)"
+    desc: "heap-migration.md's node card, b to m, with every check (NODE=crosby, then greene, ... broome)"
     cmds: ['scripts/card.sh {{.NODE}}']
     requires: {vars: [NODE]}
 
   check:
-    desc: "cluster-config's heap-check.sh: task check -- baseline | clean greene | joined greene"
+    desc: "cluster-config's heap-check.sh: task check -- baseline | clean crosby | joined crosby"
     cmds: ['scripts/check.sh {{.CLI_ARGS}}']
 
   # ── heap-k8s, run against the lab ──────────────────────────────────────────

@@ -25,4 +25,5 @@ heap-lab is three Lima VMs standing in for RC's Heap cluster, so cluster-config'
 - Start the three VMs together (`up.sh` and `snap.sh` do). On the new stage a node's k3s unit doesn't finish starting until it reaches its peers, and Lima's `limactl start` waits on boot, which waits on that unit. One at a time hangs.
 - `limactl edit --set` has yq's `load()` disabled. To swap a section of a stopped instance's `lima.yaml`, pass it inline as JSON (`yq -o=json -I=0 .provision lima/node.yaml`).
 - `heap-lab-ndp.service` must keep `DefaultDependencies=no`. With the defaults it closes an ordering loop through networkd, cloud-init and `sockets.target`, systemd sometimes breaks it by dropping `ssh.socket`, and `limactl start` waits ten minutes for an sshd that never starts.
+- heap-k8s's `bootstrap.sh` wants a deploy key for the private GitHub repo unless Secret `argocd/repo-heap-k8s` exists. `scripts/argo.sh` creates that Secret with the lab's HTTP URL and no key before running it; don't pass a `DEPLOY_KEY`, and don't patch `bootstrap.sh`.
 - `limactl snapshot` is QEMU-only. `scripts/snap.sh` clones the vz disks with `cp -c` while all three VMs are stopped.

@@ -52,6 +52,17 @@ disk_exists() { limactl disk list 2>/dev/null | awk 'NR>1 {print $1}' | grep -qx
 SSH_CONFIG="${STATE_DIR}/ssh_config"
 on() { local n="$1"; shift; ssh -F "${SSH_CONFIG}" "$(fqdn "$n")" "$@"; }
 
+# The new cluster's init server, by short name, from the inventory: crosby,
+# as in cluster-config's inventory/hosts since 32e7741.
+new_server() {
+    yq '.all.children.k3s_cluster.children.k3s_init.hosts | keys | .[0]' "${LAB_ROOT}/inventory/hosts.yml" | sed "s/\.${LAB_DOMAIN}\$//"
+}
+
+# The new cluster's servers (k3s_servers), by short name: crosby alone today.
+new_servers() {
+    yq '.all.children.k3s_cluster.children.k3s_servers.hosts | keys | .[]' "${LAB_ROOT}/inventory/hosts.yml" | sed "s/\.${LAB_DOMAIN}\$//"
+}
+
 # kubectl for each cluster. The files are written by scripts/kubeconfig.sh.
 KUBE_DIR="${STATE_DIR}/kube"
 new_kubectl() { KUBECONFIG="${KUBE_DIR}/new.yaml" kubectl "$@"; }
@@ -99,9 +110,13 @@ wait_egress() {
 # ── heap-k8s ────────────────────────────────────────────────────────────────
 # heap-k8s/ in this repo is a subset of HEAP_K8S whose Heap values are written
 # as placeholders: ${LAB_GIT_URL} for the repo's own URL, ${LAB_IP_<NODE>} for
-# node addresses, ${LAB_OIDC_ARGOCD_CLIENT_ID} for Argo CD's client. Only YAML
-# is touched; READMEs and scripts keep Heap's values.
+# node addresses, ${LAB_K8S_DOMAIN} for the names under k8s.cluster.recurse.com,
+# ${LAB_OIDC_ARGOCD_CLIENT_ID} for Argo CD's client. Only YAML is touched;
+# READMEs and scripts keep Heap's values.
 HEAP_K8S_UPSTREAM_URL="https://github.com/recursecenter/heap-k8s.git"
+# What Heap's Applications name since heap-k8s went private (5c4473d): the
+# same repo over SSH, read with a deploy key.
+HEAP_K8S_UPSTREAM_SSH="git@github.com:recursecenter/heap-k8s.git"
 LAB_GIT_URL="http://${LAB_IP_BROOME}:${LAB_GIT_PORT}/heap-k8s.git"
 _heap_k8s_yaml() { find "$1" -path "$1/.git" -prune -o -type f \( -name '*.yaml' -o -name '*.yml' \) -print; }
 
@@ -112,12 +127,14 @@ heap_k8s_placeholders() {
     while IFS= read -r f; do
         sed -i '' \
             -e "s#${HEAP_K8S_UPSTREAM_URL}#\${LAB_GIT_URL}#g" \
+            -e "s#${HEAP_K8S_UPSTREAM_SSH}#\${LAB_GIT_URL}#g" \
             -e 's#server: 23\.136\.216\.133#server: ${LAB_IP_BROOME}#' \
             -e 's#clientID: svc_[0-9a-f]*#clientID: ${LAB_OIDC_ARGOCD_CLIENT_ID}#' \
             -e 's#broome\.cluster\.recurse\.com:9100#${LAB_IP_BROOME}:9100#' \
             -e 's#crosby\.cluster\.recurse\.com:9100#${LAB_IP_CROSBY}:9100#' \
             -e 's#greene\.cluster\.recurse\.com:9100#${LAB_IP_GREENE}:9100#' \
             -e '/mercer\.cluster\.recurse\.com:9100/d' \
+            -e 's#k8s\.cluster\.recurse\.com#${LAB_K8S_DOMAIN}#g' \
             "$f"
     done < <(_heap_k8s_yaml "$1")
 }
@@ -131,6 +148,7 @@ heap_k8s_render() {
             -e "s#\${LAB_IP_BROOME}#${LAB_IP_BROOME}#g" \
             -e "s#\${LAB_IP_CROSBY}#${LAB_IP_CROSBY}#g" \
             -e "s#\${LAB_IP_GREENE}#${LAB_IP_GREENE}#g" \
+            -e "s#\${LAB_K8S_DOMAIN}#${LAB_K8S_DOMAIN}#g" \
             -e "s#\${LAB_OIDC_ARGOCD_CLIENT_ID}#${LAB_OIDC_ARGOCD_CLIENT_ID:-}#g" \
             "$f"
     done < <(_heap_k8s_yaml "$1")

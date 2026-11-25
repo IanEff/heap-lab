@@ -1,3 +1,4 @@
 #!/usr/bin/env bash
-# kubectl against crosby: the standalone experiment in the old stage, a server after.
+# kubectl against crosby's standalone experiment, on the old stage until crosby's
+# card. After that crosby is the new cluster's server: use new.
 exec env KUBECONFIG="$(cd "$(dirname "$0")/.." && pwd)/.state/kube/crosby.yaml" kubectl "$@"

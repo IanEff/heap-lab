@@ -2,15 +2,17 @@
 # Site values that cluster-config keeps in inventory/group_vars/k3s_cluster/.
 # Not a secret: these VMs live on a laptop.
 k3s_token: heap-lab-token-0123456789abcdef0123456789abcdef
-k3s_api_dns: "k8s.{{ lab_domain }}"
-
-# Heap holds back 6-10Gi per node. Scaled to 4GiB VMs; the one deliberate
-# change to the role's behaviour. See README, "What isn't true to Heap".
-k3s_system_reserved_memory: 512Mi
-k3s_eviction_hard_memory: 100Mi
+k3s_api_dns: "{{ lookup('env', 'LAB_K8S_DOMAIN') }}"
 
 # Logins through the real batchmate.id, with the client named in .env. Empty
 # client ID: OIDC off, as on Heap until its client is filled in.
 k3s_oidc_issuer: "{{ lookup('env', 'LAB_OIDC_ISSUER') }}"
 k3s_oidc_client_id: "{{ lookup('env', 'LAB_OIDC_KUBECTL_CLIENT_ID') }}"
 k3s_oidc_rc_issuer: "{{ lookup('env', 'LAB_OIDC_RC_ISSUER') }}"
+
+# platform-secrets.yml's vault values (Heap keeps them in an ansible-vault
+# file beside main.yml). Lab stand-ins from config/heap-lab.env and .env.
+vault_route53_access_key_id: "{{ lookup('env', 'LAB_ROUTE53_ACCESS_KEY_ID') }}"
+vault_route53_secret_access_key: "{{ lookup('env', 'LAB_ROUTE53_SECRET_ACCESS_KEY') }}"
+vault_argocd_oidc_client_secret: "{{ lookup('env', 'LAB_OIDC_ARGOCD_CLIENT_SECRET') }}"
+vault_grafana_admin_password: "{{ lookup('env', 'LAB_GRAFANA_ADMIN_PASSWORD') }}"

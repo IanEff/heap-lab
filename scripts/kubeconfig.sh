@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # heap-lab: kubeconfig.sh
-# Fetch an admin kubeconfig from every node that has one, pointed at that
+# Fetch an admin kubeconfig from every node that serves an API, pointed at that
 # node's forwarded API port on the Mac:
-#   .state/kube/new.yaml     greene  (context heap-lab)        the new cluster
-#   .state/kube/crosby.yaml  crosby  (context heap-lab-crosby) experiment, then new
-#   .state/kube/old.yaml     broome  (context heap-lab-old)    the old cluster
-# A file whose node no longer serves an API (broome after its teardown) is
-# removed. Nothing outside .state/ is written.
+#   .state/kube/new.yaml     the new cluster, from its server (crosby; the
+#                            inventory's k3s_init), context heap-lab
+#   .state/kube/crosby.yaml  crosby's standalone experiment, on the old stage
+#                            and until crosby's card, context heap-lab-crosby
+#   .state/kube/old.yaml     broome, the old cluster, context heap-lab-old
+# crosby is one or the other: its k3s belongs to the new cluster once the role
+# has marked it (/etc/rancher/k3s/.managed-by-ansible). A file whose node no
+# longer serves that API is removed. Nothing outside .state/ is written.
 set -euo pipefail
 _TAG=kubeconfig
 # shellcheck source=lib.sh
@@ -25,7 +28,13 @@ fetch() {  # node file context
     fi
     rm -f "$tmp"
 }
-fetch greene new.yaml    heap-lab
-fetch crosby crosby.yaml heap-lab-crosby
-fetch broome old.yaml    heap-lab-old
+S=$(new_server)
+if on "$S" 'sudo test -f /etc/rancher/k3s/.managed-by-ansible' 2>/dev/null; then
+    fetch "$S" new.yaml heap-lab
+    [ "$S" = crosby ] && rm -f "${KUBE_DIR}/crosby.yaml"
+else
+    rm -f "${KUBE_DIR}/new.yaml"
+    [ "$S" = crosby ] && fetch crosby crosby.yaml heap-lab-crosby
+fi
+fetch broome old.yaml heap-lab-old
 ls "${KUBE_DIR}" | sed 's/^/  /'
