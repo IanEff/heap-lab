@@ -21,3 +21,22 @@ volumeBindingMode: Immediate
 allowVolumeExpansion: true
 mountOptions:
   - hard
+---
+# The same disk, for data that isn't worth keeping: deleting the PVC deletes
+# the directory instead of archiving it. For caches and downloads that should
+# survive a restart but not outlive the app.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: heap-nfs-delete
+provisioner: nfs.csi.k8s.io
+parameters:
+  server: ${LAB_IP_BROOME}
+  share: /data/k8s
+  subDir: ${pvc.metadata.namespace}/${pvc.metadata.name}
+  onDelete: delete
+reclaimPolicy: Delete
+volumeBindingMode: Immediate
+allowVolumeExpansion: true
+mountOptions:
+  - hard

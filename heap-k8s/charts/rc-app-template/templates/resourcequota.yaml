@@ -1,0 +1,51 @@
+{{- $platform := .Files.Get "platform.yaml" | fromYaml }}
+{{- $quota := deepCopy (get $platform.sizes .Values.size).quota }}
+{{- with .Values.cpu }}
+{{- $_ := set $quota "requests.cpu" (index (get $platform.sizes .).quota "requests.cpu") }}
+{{- end }}
+{{- with .Values.memory }}
+{{- $_ := set $quota "requests.memory" (index (get $platform.sizes .).quota "requests.memory") }}
+{{- $_ := set $quota "limits.memory" (index (get $platform.sizes .).quota "limits.memory") }}
+{{- end }}
+{{- $storage := (get $platform.sizes (.Values.storage | default .Values.size)).storage }}
+{{- $gpus := 0 }}
+{{- range $container := .Values.containers }}
+{{- $gpus = add $gpus (mul ($container.gpu | default 0) ($container.replicas | default 1)) }}
+{{- end }}
+# A starting share of a small cluster. Need more? Pick a larger `size` in your
+# PR and say why.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: quota
+spec:
+  hard:
+    {{- toYaml $quota | nindent 4 }}
+    requests.nvidia.com/gpu: {{ max $gpus .Values.gpu | quote }}
+    persistentvolumeclaims: {{ $platform.volumes | quote }}
+    requests.storage: {{ $storage }}
+    {{- range $platform.refusedStorageClasses }}
+    {{ . }}.storageclass.storage.k8s.io/persistentvolumeclaims: "0"
+    {{- end }}
+    # Published through an Ingress only. Nothing hands out addresses for a
+    # LoadBalancer, and a NodePort takes a port on every machine.
+    services.loadbalancers: "0"
+    services.nodeports: "0"
+---
+# The platform's own priorities aren't for apps: a pod here that names one is
+# refused.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: system-priorities
+spec:
+  hard:
+    pods: "0"
+  scopeSelector:
+    matchExpressions:
+      - scopeName: PriorityClass
+        operator: In
+        values:
+          - heap-system
+          - system-cluster-critical
+          - system-node-critical

@@ -1,0 +1,92 @@
+# Read by the templates, and not values: an app.yaml can't change these.
+
+# *.${LAB_K8S_DOMAIN} is one wildcard record pointing at the cluster.
+ingressDomain: ${LAB_K8S_DOMAIN}
+ingressClass: cilium
+clusterIssuer: letsencrypt-k8s-recurse-com
+platformHosts: [argocd, grafana, prometheus, alertmanager, loki, tempo, launch, cheap, www, api]
+
+# What `size:` in app.yaml stands for. The quota lines are totals across an
+# app's pods: requests are what they are guaranteed, limits what they may grow
+# to. `storage` is the total size of its volumes; `egress` is the most each
+# pod may send, in bits per second.
+#
+# Low on purpose; an app that needs more says so in its PR. Today the cluster
+# is crosby alone: 24 CPUs, 15Gi of memory of which about 6Gi is left once the
+# platform is running, one GTX 1080 Ti, a root disk that is nearly full, and a
+# 1 Gbit/s network card. Memory is what runs out. The memory requests of all
+# apps together have to fit in that 6Gi: twelve small apps, or three medium,
+# or one large. Limits may add up to more. Raise these when broome, greene and
+# mercer join.
+sizes:
+  small:
+    quota:
+      requests.cpu: 500m
+      requests.memory: 512Mi
+      limits.memory: 1Gi
+      pods: "5"
+    storage: 5Gi
+    egress: 50M
+  medium:
+    quota:
+      requests.cpu: "1"
+      requests.memory: 2Gi
+      limits.memory: 4Gi
+      pods: "10"
+    storage: 20Gi
+    egress: 100M
+  large:
+    quota:
+      requests.cpu: "2"
+      requests.memory: 4Gi
+      limits.memory: 8Gi
+      pods: "20"
+    storage: 50Gi
+    egress: 250M
+
+# What a container gets when it sets no `resources`: this request, and a
+# memory limit that is its share of the app's size (templates/deployment.yaml).
+# The memory limit below is for pods from an app's own manifests, which the
+# chart doesn't see.
+containerDefaults:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    # null on purpose: no CPU limit. CPU is shared out by request, so a
+    # container with no limit uses whatever is idle and gets its share back
+    # the moment others want theirs, and nothing is evicted. A limit would
+    # throttle it even on an idle machine. Memory can't be taken back that
+    # way, so it does get a limit.
+    cpu: null
+    memory: 256Mi
+
+# What a volume's `type:` stands for. `scratch` is an emptyDir and has no
+# entry.
+volumeTypes:
+  persistent:
+    storageClass: heap-nfs
+    accessMode: ReadWriteOnce
+  shared:
+    storageClass: heap-nfs
+    accessMode: ReadWriteMany
+  disposable:
+    storageClass: heap-nfs-delete
+    accessMode: ReadWriteOnce
+
+# An app's volumes, whatever their StorageClass, add up to its size's
+# `storage`, and it may have this many.
+volumes: "5"
+
+# StorageClasses apps may not claim from. local-path is k3s's own: a
+# directory on one machine's disk, which pins the pod to that machine and
+# fills a disk nobody is watching.
+refusedStorageClasses:
+  - local-path
+
+# What a container's `priority:` stands for, as PriorityClasses from
+# platform/classes.
+priorities:
+  idle: heap-idle
+  batch: heap-batch
+  always-on: heap-always-on

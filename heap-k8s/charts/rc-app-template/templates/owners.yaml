@@ -1,8 +1,5 @@
 # Who can change things in this app's namespace with kubectl: exec into pods,
 # port-forward, delete a stuck pod, read Secrets. Everyone can already look.
-# Add yourself with the username `kubectl auth whoami` prints: rc:<your RC id>.
-# A batchmate:sub_... name matches nobody who logs in through all-aboard or
-# docs/kubectl.md, because their kubeconfigs ask for the profile scope.
 #
 # Argo CD puts back anything that's in git, so a kubectl edit to a Deployment
 # lasts until the next sync. Fix it in a PR; use kubectl to look and to unstick.
@@ -14,7 +11,9 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: edit
-subjects: []
-#  - apiGroup: rbac.authorization.k8s.io
-#    kind: User
-#    name: rc:<your RC id>
+subjects:
+  {{- range .Values.owners }}
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: {{ . | quote }}
+  {{- end }}

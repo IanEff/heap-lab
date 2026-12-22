@@ -27,3 +27,4 @@ heap-lab is three Lima VMs standing in for RC's Heap cluster, so cluster-config'
 - `heap-lab-ndp.service` must keep `DefaultDependencies=no`. With the defaults it closes an ordering loop through networkd, cloud-init and `sockets.target`, systemd sometimes breaks it by dropping `ssh.socket`, and `limactl start` waits ten minutes for an sshd that never starts.
 - heap-k8s's `bootstrap.sh` wants a deploy key for the private GitHub repo unless Secret `argocd/repo-heap-k8s` exists. `scripts/argo.sh` creates that Secret with the lab's HTTP URL and no key before running it; don't pass a `DEPLOY_KEY`, and don't patch `bootstrap.sh`.
 - `limactl snapshot` is QEMU-only. `scripts/snap.sh` clones the vz disks with `cp -c` while all three VMs are stopped.
+- Lima 2.3 pins each guest's host key in `~/.lima/<vm>/ssh.known_hosts` and `limactl start` waits its full timeout on a mismatch. A restored disk brings its own keys, so `snap.sh restore` deletes that file; keep it doing so.

@@ -6,7 +6,7 @@ For building the cluster from nothing. In normal use nobody touches this directo
 |---|---|
 | `bootstrap.sh` | Installs Argo CD with Helm, stores the deploy key as Argo CD's repo credential, then applies `root.yaml`. Run once per cluster. |
 | `root.yaml` | The app-of-apps. It deploys `projects/*.yaml`, every `platform/*/application.yaml` and `community-apps.yaml`. |
-| `community-apps.yaml` | The ApplicationSet that turns each `apps/<dir>` into an Application. |
+| `community-apps.yaml` | Two ApplicationSets over `apps/*/app.yaml`. One makes the app's Argo CD project from `charts/project`. The other makes its Application: `charts/rc-app-template` rendered with that file, plus the directory's other manifests. |
 
 ## From an empty cluster
 

@@ -8,6 +8,8 @@ k3s_api_dns: "{{ lookup('env', 'LAB_K8S_DOMAIN') }}"
 # client ID: OIDC off, as on Heap until its client is filled in.
 k3s_oidc_issuer: "{{ lookup('env', 'LAB_OIDC_ISSUER') }}"
 k3s_oidc_client_id: "{{ lookup('env', 'LAB_OIDC_KUBECTL_CLIENT_ID') }}"
+# cHeap's client (LAB_CHEAP_OIDC_CLIENT_ID in .env), as on Heap; empty leaves it out.
+k3s_oidc_extra_audiences: "{{ [lookup('env', 'LAB_CHEAP_OIDC_CLIENT_ID')] | select | list }}"
 k3s_oidc_rc_issuer: "{{ lookup('env', 'LAB_OIDC_RC_ISSUER') }}"
 
 # platform-secrets.yml's vault values (Heap keeps them in an ansible-vault
@@ -16,3 +18,6 @@ vault_route53_access_key_id: "{{ lookup('env', 'LAB_ROUTE53_ACCESS_KEY_ID') }}"
 vault_route53_secret_access_key: "{{ lookup('env', 'LAB_ROUTE53_SECRET_ACCESS_KEY') }}"
 vault_argocd_oidc_client_secret: "{{ lookup('env', 'LAB_OIDC_ARGOCD_CLIENT_SECRET') }}"
 vault_grafana_admin_password: "{{ lookup('env', 'LAB_GRAFANA_ADMIN_PASSWORD') }}"
+vault_grafana_oidc_client_secret: "{{ lookup('env', 'LAB_GRAFANA_OIDC_CLIENT_SECRET') }}"
+vault_alertmanager_zulip_url: "{{ lookup('env', 'LAB_ALERTMANAGER_ZULIP_URL') }}"
+vault_cheap_oidc_client_secret: "{{ lookup('env', 'LAB_CHEAP_OIDC_CLIENT_SECRET') }}"

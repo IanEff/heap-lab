@@ -1,0 +1,5 @@
+apiVersion: v2
+name: rc-app-template
+description: Template for simple deployments to heap cluster
+type: application
+version: 0.1.0

@@ -1,0 +1,50 @@
+# kro registers HeapApp and HeapSandbox but grants nobody access to them. These
+# fold the kinds into Kubernetes' built-in roles, so the bindings heap already
+# has cover them: everyone who logs in has view (platform/rbac), and a
+# namespace's owners have edit.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: heapapp-edit
+  labels:
+    rbac.authorization.k8s.io/aggregate-to-edit: "true"
+    rbac.authorization.k8s.io/aggregate-to-admin: "true"
+rules:
+  - apiGroups: ["heap.recurse.com"]
+    resources: ["heapapps"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: heapapp-view
+  labels:
+    rbac.authorization.k8s.io/aggregate-to-view: "true"
+rules:
+  - apiGroups: ["heap.recurse.com"]
+    resources: ["heapapps", "heapsandboxes"]
+    verbs: ["get", "list", "watch"]
+---
+# Anyone who logs in may make a HeapSandbox. policies.yaml narrows that to one
+# named for themselves.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: heapsandbox-self-service
+rules:
+  - apiGroups: ["heap.recurse.com"]
+    resources: ["heapsandboxes"]
+    verbs: ["create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: heapsandbox-self-service
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: heapsandbox-self-service
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: batchmate:recursers

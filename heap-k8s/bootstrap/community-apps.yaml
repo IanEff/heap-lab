@@ -1,4 +1,47 @@
-# One Application per directory under apps/, deployed to namespace app-<dir>.
+# One Argo CD project per apps/<dir>/app.yaml, app-<dir>, which the app's
+# Application below runs in. Its owner role is what lets the people under
+# `owners` restart their own app and nobody else's.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: community-projects
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - git:
+        repoURL: ${LAB_GIT_URL}
+        revision: main
+        requeueAfterSeconds: 30
+        files:
+          - path: apps/*/app.yaml
+          - path: apps/_template/app.yaml
+            exclude: true
+  template:
+    metadata:
+      name: "project-{{.path.basename}}"
+      finalizers:
+        - resources-finalizer.argocd.argoproj.io
+    spec:
+      project: platform
+      source:
+        repoURL: ${LAB_GIT_URL}
+        targetRevision: main
+        path: charts/project
+        helm:
+          releaseName: "{{.path.basename}}"
+          valueFiles:
+            - "/{{.path.path}}/app.yaml"
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: argocd
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+---
+# One Application per apps/<dir>/app.yaml
 # Delete your directory and your app goes with it. Volumes on heap-nfs are
 # archived on broome rather than deleted, and `git revert` brings the app back.
 apiVersion: argoproj.io/v1alpha1
@@ -13,9 +56,13 @@ spec:
     - git:
         repoURL: ${LAB_GIT_URL}
         revision: main
-        directories:
-          - path: apps/*
-          - path: apps/_template
+        # GitHub can't reach Argo CD (RC's router drops inbound 80 and 443),
+        # so no webhook: a new apps/<name>/ shows up within 30 s of a merge
+        # instead of the default 3 minutes.
+        requeueAfterSeconds: 30
+        files:
+          - path: apps/*/app.yaml
+          - path: apps/_template/app.yaml
             exclude: true
   template:
     metadata:
@@ -25,11 +72,10 @@ spec:
       finalizers:
         - resources-finalizer.argocd.argoproj.io
     spec:
-      project: community
-      source:
-        repoURL: ${LAB_GIT_URL}
-        targetRevision: main
-        path: "{{.path.path}}"
+      # Made by community-projects, above. On a new app the Application can
+      # exist a moment before its project does; Argo CD reports that and picks
+      # it up on its next pass.
+      project: "app-{{.path.basename}}"
       destination:
         server: https://kubernetes.default.svc
         namespace: "app-{{.path.basename}}"
@@ -42,7 +88,31 @@ spec:
           - ServerSideApply=true
         managedNamespaceMetadata:
           labels:
-            # Warn only: kubectl and Argo show what `restricted` would reject,
-            # and nothing is refused. R-G16 is still open.
+            # How one app's network policy names the others.
+            heap.recurse.com/app: "true"
+            # Pods that `baseline` rejects (privileged, host network or PID,
+            # hostPath, added capabilities) are refused. For `restricted`,
+            # kubectl and Argo only show what it would reject.
+            pod-security.kubernetes.io/enforce: baseline
+            pod-security.kubernetes.io/enforce-version: latest
             pod-security.kubernetes.io/warn: restricted
             pod-security.kubernetes.io/warn-version: latest
+  # The second source is the app's own directory. Without `kustomize: true`
+  # in app.yaml, every .yaml file in it but app.yaml is applied as it is.
+  templatePatch: |
+    spec:
+      sources:
+        - repoURL: ${LAB_GIT_URL}
+          targetRevision: main
+          path: charts/rc-app-template
+          helm:
+            releaseName: {{ .path.basename | toJson }}
+            valueFiles:
+              - {{ printf "/%s/app.yaml" .path.path | toJson }}
+        - repoURL: ${LAB_GIT_URL}
+          targetRevision: main
+          path: {{ .path.path | toJson }}
+          {{- if not (dig "kustomize" false .) }}
+          directory:
+            exclude: app.yaml
+          {{- end }}

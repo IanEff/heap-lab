@@ -57,6 +57,9 @@ restore_fresh() {
     for f in disk diffdisk vz-efi; do
         [ -f "${FRESH}/${f}" ] && { rm -f "${d}/${f}"; cp -c "${FRESH}/${f}" "${d}/${f}"; }
     done
+    # The restored disk brings its own host key, and Lima 2.3 waits out its
+    # whole start timeout on a mismatch with the one it pinned. As in snap.sh.
+    rm -f "${d}/ssh.known_hosts"
 }
 
 # Heap's CA from k3s's /cacerts, base64 on one line, if its fingerprint is

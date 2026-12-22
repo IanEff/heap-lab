@@ -1,0 +1,192 @@
+{{- $platform := .Files.Get "platform.yaml" | fromYaml }}
+{{- $egress := (get $platform.sizes (.Values.network | default .Values.size)).egress }}
+{{- /*
+A container that sets no memory limit gets an equal share of what the app's
+size allows, after the limits other containers set for themselves. One share
+is kept spare, for the extra pod a rolling update starts.
+*/}}
+{{- $defaults := $platform.containerDefaults }}
+{{- $memory := (get $platform.sizes (.Values.memory | default .Values.size)).quota }}
+{{- $pool := include "app.mebibytes" (index $memory "limits.memory") | atoi }}
+{{- $sharers := 1 }}
+{{- range $container := .Values.containers }}
+{{- $replicas := int ($container.replicas | default 1) }}
+{{- with dig "resources" "limits" "memory" "" $container }}
+{{- $pool = sub $pool (mul $replicas (include "app.mebibytes" . | atoi)) }}
+{{- else }}
+{{- $sharers = add $sharers $replicas }}
+{{- end }}
+{{- end }}
+{{- $share := div $pool $sharers }}
+{{- range $name, $container := .Values.containers }}
+{{- $hasClaim := false }}
+{{- $singleWriter := false }}
+{{- range $volume := $container.volumes }}
+{{- $type := include "app.volumeType" $volume }}
+{{- $class := get $platform.volumeTypes $type | default dict }}
+{{- if ne $type "scratch" }}{{ $hasClaim = true }}{{ end }}
+{{- if eq $class.accessMode "ReadWriteOnce" }}{{ $singleWriter = true }}{{ end }}
+{{- end }}
+{{- with $container.probe }}
+{{- $port := include "app.probePort" . }}
+{{- if not (hasKey ($container.ports | default dict) $port) }}
+{{- fail (printf "containers.%s.probe: no port named %q in ports" $name $port) }}
+{{- end }}
+{{- end }}
+{{- if and $singleWriter (gt (int ($container.replicas | default 1)) 1) }}
+{{- fail (printf "containers.%s: a persistent or disposable volume takes one pod; use replicas: 1 or type: shared" $name) }}
+{{- end }}
+{{- $requests := deepCopy (dig "resources" "requests" dict $container) }}
+{{- range $resource, $amount := $defaults.requests }}
+{{- if and $amount (not (hasKey $requests $resource)) }}{{ $_ := set $requests $resource $amount }}{{ end }}
+{{- end }}
+{{- $limits := deepCopy (dig "resources" "limits" dict $container) }}
+{{- if not (hasKey $limits "memory") }}
+{{- if lt $share (include "app.mebibytes" $requests.memory | atoi) }}
+{{- fail (printf "containers.%s: its share of the app's memory is %dMi, less than the %s it requests; pick a larger size or set its memory limit" $name $share $requests.memory) }}
+{{- end }}
+{{- $_ := set $limits "memory" (printf "%dMi" $share) }}
+{{- end }}
+{{- if $container.gpu }}
+{{- $_ := set $limits "nvidia.com/gpu" $container.gpu }}
+{{- end }}
+{{- $resources := dict "requests" $requests "limits" $limits }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name | quote }}
+  labels:
+    app: {{ $name | quote }}
+spec:
+  replicas: {{ $container.replicas | default 1 }}
+  {{- if or $singleWriter $container.gpu }}
+  # Stop the old pod before starting the new one. Two must never write to a
+  # ReadWriteOnce volume at once, and a new pod can't start while the old one
+  # still holds the GPU.
+  strategy:
+    type: Recreate
+  {{- end }}
+  selector:
+    matchLabels:
+      app: {{ $name | quote }}
+  template:
+    metadata:
+      labels:
+        app: {{ $name | quote }}
+        # platform/monitoring groups a pod's metrics, logs and traces by this
+        # label, so each container shows up under its own name in Grafana.
+        app.kubernetes.io/name: {{ $name | quote }}
+      annotations:
+        # Enforced by Cilium's bandwidth manager (bandwidthManager.enabled
+        # in cluster-config's k3s_cilium_values). Without it the annotation
+        # does nothing.
+        kubernetes.io/egress-bandwidth: {{ $egress }}
+    spec:
+      priorityClassName: {{ get $platform.priorities ($container.priority | default "idle") }}
+      {{- with $container.gracePeriod }}
+      terminationGracePeriodSeconds: {{ . }}
+      {{- end }}
+      {{- if $hasClaim }}
+      # heap-nfs creates a volume's directory owned by root. fsGroup makes it
+      # group-writable for the container's user.
+      securityContext:
+        fsGroup: {{ $container.user | default 1000 }}
+      {{- end }}
+      containers:
+        - name: {{ $name | quote }}
+          image: {{ $container.image }}
+          {{- with $container.command }}
+          command:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $container.args }}
+          args:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $container.ports }}
+          ports:
+            {{- range $portName, $port := . }}
+            - name: {{ $portName | quote }}
+              containerPort: {{ $port }}
+            {{- end }}
+          {{- end }}
+          {{- with $container.env }}
+          env:
+            {{- range $key, $value := . }}
+            - name: {{ $key | quote }}
+              {{- if kindIs "string" $value }}
+              value: {{ $value | quote }}
+              {{- else }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $value.secret | quote }}
+                  key: {{ $value.key | quote }}
+              {{- end }}
+            {{- end }}
+          {{- end }}
+          {{- with $container.secrets }}
+          envFrom:
+            {{- range . }}
+            - secretRef:
+                name: {{ . | quote }}
+            {{- end }}
+          {{- end }}
+          {{- with $resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $container.volumes }}
+          volumeMounts:
+            {{- range . }}
+            - name: {{ .name | quote }}
+              mountPath: {{ .path | quote }}
+            {{- end }}
+          {{- end }}
+          {{- with $container.probe }}
+          # startupProbe holds the other two off until the container is up.
+          # After that, `failures` failed checks in a row take it out of the
+          # Service (readiness) and restart it (liveness).
+          startupProbe:
+            {{- include "app.probe" $container | nindent 12 }}
+            periodSeconds: 5
+            timeoutSeconds: {{ .timeoutSeconds | default 1 }}
+            failureThreshold: {{ div (add (.startSeconds | default 300) 4) 5 }}
+          readinessProbe:
+            {{- include "app.probe" $container | nindent 12 }}
+            periodSeconds: {{ .periodSeconds | default 10 }}
+            timeoutSeconds: {{ .timeoutSeconds | default 1 }}
+            failureThreshold: {{ .failures | default 3 }}
+          livenessProbe:
+            {{- include "app.probe" $container | nindent 12 }}
+            periodSeconds: {{ .periodSeconds | default 10 }}
+            timeoutSeconds: {{ .timeoutSeconds | default 1 }}
+            failureThreshold: {{ .failures | default 3 }}
+          {{- end }}
+          # No Linux capabilities, no way to gain privileges, and the
+          # container runtime's default system call filter.
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+            {{- with $container.user }}
+            runAsNonRoot: true
+            runAsUser: {{ . }}
+            runAsGroup: {{ . }}
+            {{- end }}
+      {{- with $container.volumes }}
+      volumes:
+        {{- range . }}
+        - name: {{ .name | quote }}
+          {{- if eq (include "app.volumeType" .) "scratch" }}
+          emptyDir:
+            sizeLimit: {{ .size }}
+          {{- else }}
+          persistentVolumeClaim:
+            claimName: {{ $name }}-{{ .name }}
+          {{- end }}
+        {{- end }}
+      {{- end }}
+{{- end }}

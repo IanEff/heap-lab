@@ -1,0 +1,5 @@
+apiVersion: v2
+name: heapsandbox
+description: The HeapSandbox kind, sized from charts/rc-app-template/platform.yaml
+type: application
+version: 0.1.0

@@ -1,0 +1,27 @@
+# cHeap, the launch page (https://github.com/IanEff/cheap): log in via
+# Recurse, make your sandbox, launch HeapApps (platform/heapapp). It needs
+# Secret cheap/cheap-oidc from cluster-config's platform-secrets.yml, and the
+# API server must accept its client's tokens (cluster-config's
+# k3s_oidc_extra_audiences).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cheap
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+  sources:
+    - repoURL: ${LAB_GIT_URL}
+      targetRevision: main
+      path: platform/cheap/manifests
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: cheap
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true

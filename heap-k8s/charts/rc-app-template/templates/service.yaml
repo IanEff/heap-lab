@@ -1,0 +1,18 @@
+{{- range $name, $container := .Values.containers }}
+{{- if $container.ports }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name | quote }}
+spec:
+  selector:
+    app: {{ $name | quote }}
+  ports:
+    {{- range $portName, $port := $container.ports }}
+    - name: {{ $portName | quote }}
+      port: {{ $port }}
+      targetPort: {{ $portName | quote }}
+    {{- end }}
+{{- end }}
+{{- end }}

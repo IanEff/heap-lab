@@ -8,7 +8,7 @@
 #
 # Two sources (LAB_ARGO_SOURCE, or the first argument):
 #   lab       heap-k8s/ in this repo, as it stands in the working tree: the
-#             subset of HEAP_K8S the lab can bring to Healthy, with four
+#             subset of HEAP_K8S the lab can bring to Healthy, with three
 #             marked deltas (heap-k8s/README.md). The default.
 #   upstream  all of HEAP_K8S at HEAP_K8S_REF, with only its Heap values
 #             swapped. What Heap will get; on the lab it stops at the findings
@@ -100,6 +100,16 @@ else
     git -C "$WORK" push -q "$(fqdn broome):${BARE}" HEAD:refs/heads/main
     info "Serving $(git -C "$WORK" rev-parse --short HEAD): ${MSG}"
 fi
+REV=$(git -C "$WORK" rev-parse HEAD)
+
+# ── The Secrets heap-k8s names ──────────────────────────────────────────────
+# cluster-config's platform-secrets.yml, every run: on Heap it runs again
+# whenever the vault gains a Secret (ab86d48 added cHeap's), and it changes
+# nothing when there's nothing new. Its output goes to a log, shown on failure.
+step "platform-secrets.yml"
+SECRETS_LOG="${STATE_DIR}/platform-secrets.log"
+bash "${LAB_ROOT}/scripts/play.sh" platform-secrets.yml >"$SECRETS_LOG" 2>&1 \
+    || { tail -20 "$SECRETS_LOG" >&2; error "platform-secrets.yml failed (${SECRETS_LOG})."; }
 
 # ── Argo CD ─────────────────────────────────────────────────────────────────
 if new_kubectl -n argocd get application root >/dev/null 2>&1; then
@@ -107,9 +117,7 @@ if new_kubectl -n argocd get application root >/dev/null 2>&1; then
     new_kubectl -n argocd annotate applications --all argocd.argoproj.io/refresh=hard --overwrite >/dev/null
 else
     # Heap's order (heap-k8s bootstrap/README.md): the Secrets heap-k8s names,
-    # from cluster-config's platform-secrets.yml, then bootstrap.sh.
-    step "platform-secrets.yml"
-    bash "${LAB_ROOT}/scripts/play.sh" platform-secrets.yml >/dev/null
+    # from platform-secrets.yml above, then bootstrap.sh.
     # bootstrap.sh stores a deploy key for the private GitHub repo as Secret
     # repo-heap-k8s, and leaves one that already exists alone. The lab's git
     # server is plain HTTP with no key, so the lab makes that Secret itself:
@@ -129,8 +137,12 @@ else
 fi
 
 # platform/argocd syncs by hand (runbook 4.12), so it's left out of the wait.
-step "Applications (Argo CD keeps going after this; task argo-status to look again)"
+# Until root has compared against the commit just published, everything still
+# reads Synced and Healthy at the old one, so the wait starts there.
+step "Applications at ${REV:0:7} (Argo CD keeps going after this; task argo-status to look again)"
 for i in $(seq 1 60); do
+    seen=$(new_kubectl -n argocd get application root -o jsonpath='{.status.sync.revision}' 2>/dev/null || true)
+    [ "$seen" = "$REV" ] || { pending=1; sleep 10; continue; }
     rows=$(new_kubectl -n argocd get applications --no-headers 2>/dev/null | grep -v '^argocd ' || true)
     apps=$(printf '%s\n' "$rows" | grep -c . || true)
     pending=$(printf '%s\n' "$rows" | grep . | grep -cvE 'Synced +Healthy' || true)

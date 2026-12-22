@@ -1,0 +1,4 @@
+# Read from apps/<name>/app.yaml. The release name is the app's directory name.
+size: small
+gpu: 0
+containers: {}

@@ -1,0 +1,160 @@
+# cHeap has no rights in the cluster. It calls the API server with each
+# logged-in person's own batchmate.id token, so its pod mounts no
+# ServiceAccount token, and the ServiceAccount has no bindings. It trusts the
+# API server through the kube-root-ca.crt ConfigMap every namespace has.
+#
+# The namespace also comes from platform-secrets.yml, which puts cheap-oidc in
+# it; both apply it server-side.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cheap
+  labels:
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cheap
+  namespace: cheap
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cheap
+  namespace: cheap
+spec:
+  # Sessions live in memory: one replica, and a restart logs everyone out.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: cheap
+  template:
+    metadata:
+      labels:
+        app: cheap
+        app.kubernetes.io/name: cheap
+    spec:
+      serviceAccountName: cheap
+      priorityClassName: heap-system
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: cheap
+          image: ghcr.io/ianeff/cheap:4917c04@sha256:213136d8c39cb2e9956c8ef2a600b33a9ee88780baf34bf7fc1b043ae67835ca
+          ports:
+            - name: http
+              containerPort: 8090
+          env:
+            # heap-lab: task cheap-ui's port-forward, standing in for
+            # https://cheap.k8s.cluster.recurse.com. cHeap's client on
+            # batchmate.id has http://localhost:8090 as its redirect for local
+            # runs, and the lab's names resolve nowhere else.
+            - name: CHEAP_URL
+              value: http://localhost:8090
+            - name: CHEAP_OIDC_CLIENT_ID
+              value: svc_4189c2b9844d11bd06af9cc6bd87f14d
+            - name: CHEAP_OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef: {name: cheap-oidc, key: client-secret}
+            - name: CHEAP_KUBE_CA
+              value: /etc/cheap/kube-ca/ca.crt
+          volumeMounts:
+            - name: kube-ca
+              mountPath: /etc/cheap/kube-ca
+              readOnly: true
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: kube-ca
+          configMap:
+            name: kube-root-ca.crt
+            items:
+              - {key: ca.crt, path: ca.crt}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cheap
+  namespace: cheap
+spec:
+  selector:
+    app: cheap
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+# On RC's networks only: RC's router drops inbound 443 from the internet
+# (heap D-41, D-42).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: cheap
+  namespace: cheap
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-k8s-recurse-com
+spec:
+  ingressClassName: cilium
+  rules:
+    - host: cheap.${LAB_K8S_DOMAIN}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: cheap
+                port:
+                  name: http
+  tls:
+    - hosts:
+        - cheap.${LAB_K8S_DOMAIN}
+      secretName: cheap-tls
+---
+# In: only Cilium's ingress. Out: DNS, the API server, and HTTPS to the
+# world for batchmate.id.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: cheap
+  namespace: cheap
+spec:
+  endpointSelector:
+    matchLabels:
+      app: cheap
+  ingress:
+    - fromEntities:
+        - ingress
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - {port: "53", protocol: UDP}
+            - {port: "53", protocol: TCP}
+    - toEntities:
+        - kube-apiserver
+    - toEntities:
+        - world
+      toPorts:
+        - ports:
+            - {port: "443", protocol: TCP}

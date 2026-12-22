@@ -1,0 +1,148 @@
+# HeapApp: one small file that becomes a running app at an HTTPS URL. kro reads
+# this definition, registers the HeapApp kind, and turns each HeapApp into a
+# Deployment, a Service and, when public, an Ingress, all in the HeapApp's own
+# namespace. Write one in your sandbox namespace (u-<your RC id>) with kubectl,
+# or commit one to apps/<name>/ and Argo CD syncs it.
+#
+# A stand-in schema for the demo. The real fields wait on agreeing a shared
+# app.yaml with the apps/ chart work.
+apiVersion: kro.run/v1alpha1
+kind: ResourceGraphDefinition
+metadata:
+  name: heapapp
+spec:
+  schema:
+    apiVersion: v1alpha1
+    group: heap.recurse.com
+    kind: HeapApp
+    scope: Namespaced
+    # The only fields anyone can set. There's no namespace field: everything
+    # lands in the HeapApp's own namespace.
+    spec:
+      image: string | required=true description="Container image, with a tag"
+      port: integer | default=8080 minimum=1 maximum=65535 description="The port your container listens on"
+      public: boolean | default=false description="Publish at https://<host>.${LAB_K8S_DOMAIN}"
+      host: string | default="" description="One DNS label. Empty means <name> in app-<name>, else <name>-<namespace>"
+    status:
+      url: ${"https://" + ingress.spec.rules[0].host}
+      availableReplicas: ${deployment.status.?availableReplicas.orValue(0)}
+      # Argo CD's health check reads these to tell "still starting" from
+      # "never going to start" (ProgressDeadlineExceeded).
+      deploymentConditions: ${deployment.status.?conditions.orValue([])}
+    additionalPrinterColumns:
+      - {name: Image, type: string, jsonPath: .spec.image}
+      - {name: Ready, type: string, jsonPath: '.status.conditions[?(@.type=="Ready")].status'}
+      - {name: URL, type: string, jsonPath: .status.url}
+      - {name: Age, type: date, jsonPath: .metadata.creationTimestamp}
+
+  resources:
+    - id: deployment
+      readyWhen:
+        - ${deployment.status.?availableReplicas.orValue(0) >= 1}
+      template:
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata:
+          name: ${schema.metadata.name}
+          namespace: ${schema.metadata.namespace}
+          labels:
+            app: ${schema.metadata.name}
+          # The owner reference puts these under the HeapApp in Argo CD's tree
+          # and keeps Argo CD from pruning them; the tracking id is copied from
+          # the HeapApp (kro's FAQ, "How do I use kro resources with ArgoCD?").
+          # A HeapApp applied with kubectl has no tracking id; kro writes "".
+          ownerReferences: &owner
+            - apiVersion: ${schema.apiVersion}
+              kind: ${schema.kind}
+              name: ${schema.metadata.name}
+              uid: ${schema.metadata.uid}
+              blockOwnerDeletion: true
+              controller: false
+          annotations: &tracking
+            argocd.argoproj.io/tracking-id: ${schema.metadata.?annotations["argocd.argoproj.io/tracking-id"]}
+        spec:
+          replicas: 1
+          # Three minutes, not ten, before a bad image counts as failed.
+          progressDeadlineSeconds: 180
+          selector:
+            matchLabels:
+              app: ${schema.metadata.name}
+          template:
+            metadata:
+              # kro labels the Deployment, not its pods; Beyla, Loki and
+              # kube-state-metrics see pods. These say which app a pod is and
+              # that a HeapApp made it.
+              labels:
+                app: ${schema.metadata.name}
+                app.kubernetes.io/name: ${schema.metadata.name}
+                heap.recurse.com/kind: HeapApp
+            spec:
+              # In a sandbox (u-<RC id>), below every app in apps/: anything
+              # that needs the room gets it. Elsewhere, the default.
+              priorityClassName: '${schema.metadata.namespace.startsWith("u-") ? "heap-idle" : "heap-batch"}'
+              containers:
+                - name: app
+                  image: ${schema.spec.image}
+                  ports:
+                    - name: http
+                      containerPort: ${schema.spec.port}
+                  # No resources here: the namespace's LimitRange sets them,
+                  # so a HeapApp gets the same defaults as any other pod.
+                  # So `restricted` has nothing to warn about.
+                  securityContext:
+                    allowPrivilegeEscalation: false
+                    runAsNonRoot: true
+                    capabilities: {drop: [ALL]}
+                    seccompProfile: {type: RuntimeDefault}
+
+    - id: service
+      template:
+        apiVersion: v1
+        kind: Service
+        metadata:
+          name: ${schema.metadata.name}
+          namespace: ${schema.metadata.namespace}
+          labels:
+            app: ${schema.metadata.name}
+          ownerReferences: *owner
+          annotations: *tracking
+        spec:
+          selector:
+            app: ${schema.metadata.name}
+          ports:
+            - name: http
+              port: 80
+              targetPort: http
+
+    - id: ingress
+      includeWhen:
+        - ${schema.spec.public}
+      template:
+        apiVersion: networking.k8s.io/v1
+        kind: Ingress
+        metadata:
+          name: ${schema.metadata.name}
+          namespace: ${schema.metadata.namespace}
+          labels:
+            app: ${schema.metadata.name}
+          ownerReferences: *owner
+          annotations:
+            argocd.argoproj.io/tracking-id: ${schema.metadata.?annotations["argocd.argoproj.io/tracking-id"]}
+            cert-manager.io/cluster-issuer: letsencrypt-k8s-recurse-com
+        spec:
+          ingressClassName: cilium
+          rules:
+            - host: '${(schema.spec.host != "" ? schema.spec.host : (schema.metadata.namespace == "app-" + schema.metadata.name ? schema.metadata.name : schema.metadata.name + "-" + schema.metadata.namespace)) + ".${LAB_K8S_DOMAIN}"}'
+              http:
+                paths:
+                  - path: /
+                    pathType: Prefix
+                    backend:
+                      service:
+                        name: ${service.metadata.name}
+                        port:
+                          name: http
+          tls:
+            - hosts:
+                - '${(schema.spec.host != "" ? schema.spec.host : (schema.metadata.namespace == "app-" + schema.metadata.name ? schema.metadata.name : schema.metadata.name + "-" + schema.metadata.namespace)) + ".${LAB_K8S_DOMAIN}"}'
+              secretName: ${schema.metadata.name}-tls
