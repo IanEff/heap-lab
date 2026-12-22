@@ -1,0 +1,38 @@
+{{- $project := printf "app-%s" .Release.Name }}
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: {{ $project }}
+  namespace: argocd
+  finalizers:
+    # Removing an app's directory deletes this project and the app's
+    # Application together. With this, Argo CD keeps the project until the
+    # Application is gone; without it, the Application would have nothing to
+    # be deleted under.
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  description: The app under apps/{{ .Release.Name }}
+  sourceRepos:
+    - ${LAB_GIT_URL}
+  # Namespaced resources only, in the app's own namespace, plus that
+  # Namespace: the ApplicationSet creates it (CreateNamespace), and Argo CD
+  # checks that against this project.
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: {{ $project }}
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+  roles:
+    - name: owner
+      description: Sync and restart this app, and delete what it runs
+      policies:
+        - p, proj:{{ $project }}:owner, applications, sync, {{ $project }}/*, allow
+        - p, proj:{{ $project }}:owner, applications, action/*, {{ $project }}/*, allow
+        - p, proj:{{ $project }}:owner, applications, delete/*, {{ $project }}/*, allow
+      # Argo CD knows a login by its RC id alone (scopes, in
+      # platform/argocd/values.yaml), where kubectl knows it as rc:<id>.
+      groups:
+        {{- range .Values.owners }}
+        - {{ regexReplaceAll "^[^:]+:" . "" | quote }}
+        {{- end }}

@@ -1,0 +1,23 @@
+{{- $defaults := (.Files.Get "platform.yaml" | fromYaml).containerDefaults }}
+# Requests and limits for containers that don't set their own. The
+# ResourceQuota counts requests and memory limits, so without these a pod that
+# sets none would be refused.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: defaults
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        {{- range $resource, $amount := $defaults.requests }}
+        {{- if $amount }}
+        {{ $resource }}: {{ $amount }}
+        {{- end }}
+        {{- end }}
+      default:
+        {{- range $resource, $amount := $defaults.limits }}
+        {{- if $amount }}
+        {{ $resource }}: {{ $amount }}
+        {{- end }}
+        {{- end }}

@@ -1,0 +1,21 @@
+{{- $platform := .Files.Get "platform.yaml" | fromYaml }}
+{{- range $name, $container := .Values.containers }}
+{{- range $volume := $container.volumes }}
+{{- $type := include "app.volumeType" $volume }}
+{{- if ne $type "scratch" }}
+{{- $class := get $platform.volumeTypes $type }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}-{{ $volume.name }}
+spec:
+  storageClassName: {{ $class.storageClass }}
+  accessModes:
+    - {{ $class.accessMode }}
+  resources:
+    requests:
+      storage: {{ $volume.size }}
+{{- end }}
+{{- end }}
+{{- end }}

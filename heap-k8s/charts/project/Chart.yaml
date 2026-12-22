@@ -1,0 +1,5 @@
+apiVersion: v2
+name: project
+description: The Argo CD project of one app under apps/, made from the owners in its app.yaml
+type: application
+version: 0.1.0

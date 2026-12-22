@@ -1,0 +1,214 @@
+# HeapSandbox: your own namespace, u-<your RC id>, from one command:
+#
+#   kubectl create -f - <<<'{"apiVersion": "heap.recurse.com/v1alpha1", "kind": "HeapSandbox", "metadata": {"name": "u-<your RC id>"}}'
+#
+# kro makes the namespace and gives you edit in it, with the quota, default
+# limits and network policy of a `size: small` app (charts/rc-app-template). Argo CD doesn't manage it and
+# nothing in it is in git. Delete the HeapSandbox and the namespace goes, with
+# everything in it.
+#
+# Only you can create, change or delete yours (policies.yaml). There's no
+# expiry yet.
+apiVersion: kro.run/v1alpha1
+kind: ResourceGraphDefinition
+metadata:
+  name: heapsandbox
+spec:
+  schema:
+    apiVersion: v1alpha1
+    group: heap.recurse.com
+    kind: HeapSandbox
+    scope: Cluster
+    spec:
+      note: string | default="" description="Anything you want to remember about it"
+    status:
+      namespace: ${sandboxNamespace.metadata.name}
+    additionalPrinterColumns:
+      - {name: Ready, type: string, jsonPath: '.status.conditions[?(@.type=="Ready")].status'}
+      - {name: Note, type: string, jsonPath: .spec.note}
+      - {name: Age, type: date, jsonPath: .metadata.creationTimestamp}
+
+  resources:
+    - id: sandboxNamespace
+      template:
+        apiVersion: v1
+        kind: Namespace
+        metadata:
+          name: ${schema.metadata.name}
+          labels:
+            heap.recurse.com/sandbox: "true"
+            # As for app-* namespaces: `baseline` is enforced, and
+            # `restricted` only warns.
+            pod-security.kubernetes.io/enforce: baseline
+            pod-security.kubernetes.io/enforce-version: latest
+            pod-security.kubernetes.io/warn: restricted
+            pod-security.kubernetes.io/warn-version: latest
+
+    # Who gets edit: the RC id in the name. policies.yaml refuses a name that
+    # isn't the creator's own.
+    - id: owners
+      template:
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: RoleBinding
+        metadata:
+          name: owners
+          namespace: ${sandboxNamespace.metadata.name}
+        roleRef:
+          apiGroup: rbac.authorization.k8s.io
+          kind: ClusterRole
+          name: edit
+        subjects:
+          - apiGroup: rbac.authorization.k8s.io
+            kind: User
+            name: ${"rc:" + schema.metadata.name.substring(2)}
+
+    # From here down, a sandbox gets what a `size: small` app gets. The numbers
+    # are this chart's values, which the Application takes from
+    # charts/rc-app-template/platform.yaml. The objects' shape is repeated
+    # from that chart; scripts/validate.sh fails when the two differ.
+    - id: quota
+      template:
+        apiVersion: v1
+        kind: ResourceQuota
+        metadata:
+          name: quota
+          namespace: ${sandboxNamespace.metadata.name}
+        spec:
+          hard:
+            {{- toYaml .Values.sizes.small.quota | nindent 12 }}
+            requests.nvidia.com/gpu: "0"
+            persistentvolumeclaims: {{ .Values.volumes | quote }}
+            requests.storage: {{ .Values.sizes.small.storage }}
+            {{- range .Values.refusedStorageClasses }}
+            {{ . }}.storageclass.storage.k8s.io/persistentvolumeclaims: "0"
+            {{- end }}
+            services.loadbalancers: "0"
+            services.nodeports: "0"
+
+    - id: systemPriorities
+      template:
+        apiVersion: v1
+        kind: ResourceQuota
+        metadata:
+          name: system-priorities
+          namespace: ${sandboxNamespace.metadata.name}
+        spec:
+          hard:
+            pods: "0"
+          scopeSelector:
+            matchExpressions:
+              - scopeName: PriorityClass
+                operator: In
+                values:
+                  - heap-system
+                  - system-cluster-critical
+                  - system-node-critical
+
+    # Only in sandboxes: nothing here may claim the priority of an app RC
+    # uses around the clock.
+    - id: sandboxPriorities
+      template:
+        apiVersion: v1
+        kind: ResourceQuota
+        metadata:
+          name: sandbox-priorities
+          namespace: ${sandboxNamespace.metadata.name}
+        spec:
+          hard:
+            pods: "0"
+          scopeSelector:
+            matchExpressions:
+              - scopeName: PriorityClass
+                operator: In
+                values:
+                  - heap-always-on
+
+    - id: limits
+      template:
+        apiVersion: v1
+        kind: LimitRange
+        metadata:
+          name: defaults
+          namespace: ${sandboxNamespace.metadata.name}
+        spec:
+          limits:
+            - type: Container
+              defaultRequest:
+                {{- range $resource, $amount := .Values.containerDefaults.requests }}
+                {{- if $amount }}
+                {{ $resource }}: {{ $amount }}
+                {{- end }}
+                {{- end }}
+              default:
+                {{- range $resource, $amount := .Values.containerDefaults.limits }}
+                {{- if $amount }}
+                {{ $resource }}: {{ $amount }}
+                {{- end }}
+                {{- end }}
+
+    - id: defaultDeny
+      template:
+        apiVersion: cilium.io/v2
+        kind: CiliumNetworkPolicy
+        metadata:
+          name: default-deny
+          namespace: ${sandboxNamespace.metadata.name}
+        spec:
+          endpointSelector: {}
+          ingress:
+            - {}
+          egress:
+            - {}
+
+    - id: network
+      template:
+        apiVersion: cilium.io/v2
+        kind: CiliumNetworkPolicy
+        metadata:
+          name: default
+          namespace: ${sandboxNamespace.metadata.name}
+        spec:
+          endpointSelector: {}
+          egress:
+            - toEndpoints:
+                - {}
+            - toEndpoints:
+                - matchLabels:
+                    k8s:io.kubernetes.pod.namespace: kube-system
+                    k8s-app: kube-dns
+              toPorts:
+                - ports:
+                    - port: "53"
+                      protocol: UDP
+                    - port: "53"
+                      protocol: TCP
+            - toEndpoints:
+                - matchLabels:
+                    k8s:io.kubernetes.pod.namespace: monitoring
+                    app.kubernetes.io/name: alloy
+              toPorts:
+                - ports:
+                    - port: "4317"
+                      protocol: TCP
+                    - port: "4318"
+                      protocol: TCP
+            - toEndpoints:
+                - matchLabels:
+                    k8s:io.cilium.k8s.namespace.labels.heap.recurse.com/app: "true"
+            - toEntities:
+                - host
+                - remote-node
+              toPorts:
+                - ports:
+                    - port: "443"
+                      protocol: TCP
+            - toEntities:
+                - world
+          ingress:
+            - fromEndpoints:
+                - {}
+            - fromEntities:
+                - ingress
+            - fromEndpoints:
+                - matchLabels:
+                    k8s:io.kubernetes.pod.namespace: monitoring

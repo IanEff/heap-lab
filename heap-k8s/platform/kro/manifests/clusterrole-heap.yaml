@@ -1,0 +1,50 @@
+# What kro may manage for our ResourceGraphDefinitions. In rbac.mode
+# aggregation, the chart's kro:controller ClusterRole picks up every ClusterRole
+# carrying the label below.
+#
+# kro applies an RGD's resources as itself, not as whoever created the
+# instance, so anything granted here is granted to every RGD. Keep Secrets out.
+#
+# HeapSandbox (platform/heapapp) needs namespaces and one RoleBinding to edit,
+# so whoever writes an RGD can now make namespaces and grant edit in any of
+# them. kro may bind edit and no other role, and RGDs only come from platform/.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kro:controller:heap
+  labels:
+    rbac.kro.run/aggregate-to-controller: "true"
+rules:
+  # The kinds our RGDs generate, and their /status. kro.run is the group an
+  # RGD gets when spec.schema.group is left out.
+  - apiGroups: ["kro.run"]
+    resources: ["*"]
+    verbs: ["*"]
+  # HeapApp and HeapSandbox (platform/heapapp).
+  - apiGroups: ["heap.recurse.com"]
+    resources: ["*"]
+    verbs: ["*"]
+  - apiGroups: [""]
+    resources: ["namespaces", "resourcequotas", "limitranges"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["rolebindings"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # A RoleBinding to edit needs either all of edit's rights or bind on it;
+  # bind is the narrower grant.
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles"]
+    resourceNames: ["edit"]
+    verbs: ["bind"]
+  - apiGroups: ["cilium.io"]
+    resources: ["ciliumnetworkpolicies"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]

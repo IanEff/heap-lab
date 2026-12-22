@@ -1,0 +1,188 @@
+suite: what an app.yaml may not say
+templates:
+  - templates/*.yaml
+tests:
+  - it: refuses an app with no owners
+    set:
+      owners: []
+    asserts:
+      - failedTemplate:
+          errorPattern: /owners
+  - it: refuses an image tagged latest
+    set:
+      owners:
+        - rc:1
+      containers:
+        web:
+          image: docker.io/library/nginx:latest
+    asserts:
+      - failedTemplate:
+          errorPattern: /containers/web/image
+  - it: refuses an image with no tag
+    set:
+      owners:
+        - rc:1
+      containers:
+        web:
+          image: docker.io/library/nginx
+    asserts:
+      - failedTemplate:
+          errorPattern: /containers/web/image
+  - it: refuses a field it does not know
+    set:
+      owners:
+        - rc:1
+      containers:
+        web:
+          image: docker.io/library/nginx:1.27
+          hostNetwork: true
+    asserts:
+      - failedTemplate:
+          errorPattern: hostNetwork
+  - it: refuses an unquoted number in env
+    set:
+      owners:
+        - rc:1
+      containers:
+        web:
+          image: docker.io/library/nginx:1.27
+          env:
+            PORT: 8080
+    asserts:
+      - failedTemplate:
+          errorPattern: /containers/web/env/PORT
+  - it: refuses a probe on a port the container does not have
+    set:
+      owners:
+        - rc:1
+      containers:
+        web:
+          image: docker.io/library/nginx:1.27
+          ports:
+            web: 8080
+          probe:
+            http: /
+    asserts:
+      - failedTemplate:
+          errorPattern: no port named
+  - it: refuses rc_public_url without a port named http
+    set:
+      owners:
+        - rc:1
+      containers:
+        web:
+          image: docker.io/library/nginx:1.27
+          access: rc_public_url
+    asserts:
+      - failedTemplate:
+          errorPattern: needs a port named http
+  - it: refuses publishing at a name the platform uses
+    release:
+      name: grafana
+    set:
+      owners:
+        - rc:1
+      containers:
+        web:
+          image: docker.io/library/nginx:1.27
+          ports:
+            http: 8080
+          access: rc_public_url
+    asserts:
+      - failedTemplate:
+          errorPattern: belongs to the platform
+  - it: refuses replicas with a single-pod volume
+    set:
+      owners:
+        - rc:1
+      containers:
+        web:
+          image: docker.io/library/nginx:1.27
+          replicas: 2
+          volumes:
+            - {name: data, path: /data, size: 1Gi, type: disposable}
+    asserts:
+      - failedTemplate:
+          errorPattern: takes one pod
+  - it: refuses a volume type it does not know
+    set:
+      owners:
+        - rc:1
+      containers:
+        web:
+          image: docker.io/library/nginx:1.27
+          volumes:
+            - {name: data, path: /data, size: 1Gi, type: hostPath}
+    asserts:
+      - failedTemplate:
+          errorPattern: /containers/web/volumes/0/type
+  - it: refuses a size it does not know
+    set:
+      owners:
+        - rc:1
+      size: huge
+    asserts:
+      - failedTemplate:
+          errorPattern: /size
+  - it: refuses the platform's priority
+    set:
+      owners:
+        - rc:1
+      containers:
+        web:
+          image: docker.io/library/nginx:1.27
+          priority: system-cluster-critical
+    asserts:
+      - failedTemplate:
+          errorPattern: /containers/web/priority
+  - it: refuses running as root
+    set:
+      owners:
+        - rc:1
+      containers:
+        web:
+          image: docker.io/library/nginx:1.27
+          user: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: /containers/web/user
+  - it: refuses an access value it does not know
+    set:
+      owners:
+        - rc:1
+      containers:
+        web:
+          image: docker.io/library/nginx:1.27
+          access:
+            - cluster
+            - internet
+    asserts:
+      - failedTemplate:
+          errorPattern: /containers/web/access
+  - it: refuses more containers than the size has memory for
+    set:
+      owners:
+        - rc:1
+      containers:
+        web:
+          image: docker.io/library/nginx:1.27
+          replicas: 5
+          resources:
+            requests:
+              memory: 256Mi
+    asserts:
+      - failedTemplate:
+          errorPattern: pick a larger size
+  - it: refuses memory written in other units
+    set:
+      owners:
+        - rc:1
+      containers:
+        web:
+          image: docker.io/library/nginx:1.27
+          resources:
+            limits:
+              memory: 1G
+    asserts:
+      - failedTemplate:
+          errorPattern: /containers/web/resources/limits/memory

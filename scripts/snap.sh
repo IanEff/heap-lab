@@ -80,6 +80,11 @@ case "${1:-list}" in
             vm=$(vm_name "$n"); dir=$(limactl list --format '{{.Dir}}' "$vm")
             [ -f "${src}/${vm}/disk" ] || [ -f "${src}/${vm}/diffdisk" ] || error "${name} has no root disk for ${vm}; not restoring."
             for f in $(vm_files); do [ -f "${src}/${vm}/${f}" ] && clone "${src}/${vm}/${f}" "${dir}/${f}"; done
+            # Lima 2.3 pins the guest's host key here and won't connect when
+            # it changes, and the restored disk brings its own. Lima's advice
+            # for an intentional change: remove the file; the next start pins
+            # the restored key.
+            rm -f "${dir}/ssh.known_hosts"
         done
         clone "${src}/datadisk" "${DATA_DISK_DIR}/datadisk"
         for f in "${STATE_FILES[@]}"; do rm -rf "${STATE_DIR:?}/${f}"; [ -e "${src}/state/${f}" ] && cp -R "${src}/state/${f}" "${STATE_DIR}/"; done

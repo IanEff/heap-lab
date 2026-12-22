@@ -1,0 +1,92 @@
+# An empty rule allows nothing and puts every pod in default-deny, in both
+# directions. Everything a pod may do is allowed by a policy below this one.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  endpointSelector: {}
+  ingress:
+    - {}
+  egress:
+    - {}
+---
+# Who can reach pods in this namespace: each other, Cilium's ingress (so an
+# Ingress works), and Prometheus.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: default
+spec:
+  endpointSelector: {}
+  # Pods may reach each other, DNS, Alloy's OTLP receiver, other apps (whose
+  # own policy decides whether to accept), what the cluster publishes over
+  # HTTPS, and the internet. Not the platform's namespaces, the Kubernetes API
+  # or anything else on the machines.
+  egress:
+    - toEndpoints:
+        - {}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: alloy
+      toPorts:
+        - ports:
+            - port: "4317"
+              protocol: TCP
+            - port: "4318"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.cilium.k8s.namespace.labels.heap.recurse.com/app: "true"
+    # Cilium's ingress listens on the machines' own addresses, so
+    # https://<anything>.${LAB_K8S_DOMAIN} is a machine, not `world`.
+    - toEntities:
+        - host
+        - remote-node
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    - toEntities:
+        - world
+  ingress:
+    - fromEndpoints:
+        - {}
+    - fromEntities:
+        - ingress
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+{{- range $name, $container := .Values.containers }}
+{{- if and (has "cluster" (splitList "," (include "app.access" $container))) $container.ports }}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-cluster-to-{{ $name }}
+spec:
+  endpointSelector:
+    matchLabels:
+      app: {{ $name | quote }}
+  ingress:
+    - fromEntities:
+        - cluster
+      toPorts:
+        - ports:
+            {{- range $port := $container.ports }}
+            - port: {{ $port | quote }}
+              protocol: TCP
+            {{- end }}
+{{- end }}
+{{- end }}

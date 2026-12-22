@@ -1,0 +1,35 @@
+# Who gives way when a machine is full, highest first. Above all four sit
+# Kubernetes' own system-cluster-critical and system-node-critical.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: heap-system
+value: 1000000
+description: Shared components under platform/. Refused in app namespaces.
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: heap-always-on
+value: 1000
+description: Apps that RC uses around the clock. They may push heap-batch and heap-idle pods out to get scheduled.
+---
+# The default for every pod that names no class, on purpose: a pod has to ask
+# to be kept. Batch pods never push each other out.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: heap-batch
+value: 100
+globalDefault: true
+description: Work that can be interrupted. Gives way to heap-always-on, and may push heap-idle pods out to get scheduled.
+---
+# For work that runs on whatever nobody else is using, like a months-long
+# computation holding a GPU. Anything else that needs the room gets it.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: heap-idle
+value: 10
+preemptionPolicy: Never
+description: Work that soaks up idle capacity. Evicted first, and never evicts anything to get scheduled.

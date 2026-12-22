@@ -1,0 +1,238 @@
+suite: what an app.yaml turns into
+release:
+  name: demo
+  namespace: app-demo
+set:
+  owners:
+    - rc:1
+  containers:
+    hello:
+      image: docker.io/library/nginx:1.27
+      ports:
+        http: 8080
+tests:
+  - it: gives the owners edit in the namespace
+    template: templates/owners.yaml
+    asserts:
+      - equal:
+          path: subjects[0].name
+          value: rc:1
+
+  - it: keeps a container to its own namespace by default
+    templates:
+      - templates/ingress.yaml
+      - templates/networkpolicy.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+        template: templates/ingress.yaml
+      - containsDocument:
+          apiVersion: cilium.io/v2
+          kind: CiliumNetworkPolicy
+          name: allow-cluster-to-hello
+          any: true
+        not: true
+        template: templates/networkpolicy.yaml
+
+  - it: "internal app: access: cluster creates the allow-cluster-to-hello policy"
+    template: templates/networkpolicy.yaml
+    set:
+      containers.hello.access: cluster
+    documentSelector:
+      path: metadata.name
+      value: allow-cluster-to-hello
+    asserts:
+      - isKind:
+          of: CiliumNetworkPolicy
+      - equal:
+          path: spec.endpointSelector.matchLabels.app
+          value: hello
+      - equal:
+          path: spec.ingress[0].fromEntities[0]
+          value: cluster
+      - equal:
+          path: spec.ingress[0].toPorts[0].ports[0].port
+          value: "8080"
+
+  - it: "external app: access: rc_public_url creates the Ingress"
+    template: templates/ingress.yaml
+    set:
+      containers.hello.access: rc_public_url
+    asserts:
+      - isKind:
+          of: Ingress
+      - equal:
+          path: spec.rules[0].host
+          value: demo.${LAB_K8S_DOMAIN}
+      - equal:
+          path: spec.rules[0].http.paths[0].backend.service.name
+          value: hello
+      - equal:
+          path: spec.tls[0].hosts[0]
+          value: demo.${LAB_K8S_DOMAIN}
+
+  - it: "gpu on a container raises the app's GPU quota to match"
+    template: templates/resourcequota.yaml
+    documentSelector:
+      path: metadata.name
+      value: quota
+    set:
+      containers.hello.gpu: 1
+      containers.hello.replicas: 2
+    asserts:
+      - equal:
+          path: spec.hard["requests.nvidia.com/gpu"]
+          value: "2"
+
+  - it: allows no GPU unless a container asks
+    template: templates/resourcequota.yaml
+    documentSelector:
+      path: metadata.name
+      value: quota
+    asserts:
+      - equal:
+          path: spec.hard["requests.nvidia.com/gpu"]
+          value: "0"
+
+  - it: stops a GPU container's old pod before starting the new one
+    template: templates/deployment.yaml
+    set:
+      containers.hello.gpu: 1
+    asserts:
+      - equal:
+          path: spec.strategy.type
+          value: Recreate
+
+  - it: "memory: large raises the memory lines of the quota and nothing else"
+    template: templates/resourcequota.yaml
+    documentSelector:
+      path: metadata.name
+      value: quota
+    set:
+      memory: large
+    asserts:
+      - equal:
+          path: spec.hard["requests.memory"]
+          value: 4Gi
+      - equal:
+          path: spec.hard["limits.memory"]
+          value: 8Gi
+      - equal:
+          path: spec.hard["requests.cpu"]
+          value: 500m
+
+  - it: "cpu: large raises the CPU line of the quota and nothing else"
+    template: templates/resourcequota.yaml
+    documentSelector:
+      path: metadata.name
+      value: quota
+    set:
+      cpu: large
+    asserts:
+      - equal:
+          path: spec.hard["requests.cpu"]
+          value: "2"
+      - equal:
+          path: spec.hard["requests.memory"]
+          value: 512Mi
+
+  - it: runs a container at the lowest priority unless it asks for more
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.priorityClassName
+          value: heap-idle
+
+  - it: "priority: always-on gives the heap-always-on class"
+    template: templates/deployment.yaml
+    set:
+      containers.hello.priority: always-on
+    asserts:
+      - equal:
+          path: spec.template.spec.priorityClassName
+          value: heap-always-on
+
+  - it: "access takes a list: cluster and rc_public_url together give both the policy and the Ingress"
+    templates:
+      - templates/ingress.yaml
+      - templates/networkpolicy.yaml
+    set:
+      containers.hello.access:
+        - cluster
+        - rc_public_url
+    asserts:
+      - isKind:
+          of: Ingress
+        template: templates/ingress.yaml
+      - containsDocument:
+          apiVersion: cilium.io/v2
+          kind: CiliumNetworkPolicy
+          name: allow-cluster-to-hello
+          any: true
+        template: templates/networkpolicy.yaml
+
+  - it: gives a lone container half the app's memory limit, keeping a share spare for rollouts
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 512Mi
+
+  - it: shares the limit between replicas
+    template: templates/deployment.yaml
+    set:
+      containers.hello.replicas: 2
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.memory
+          value: 341Mi
+
+  - it: "a larger size, or memory alone, raises the share"
+    template: templates/deployment.yaml
+    set:
+      memory: medium
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.memory
+          value: 2048Mi
+
+  - it: takes a container's own limit out of what the others share
+    template: templates/deployment.yaml
+    set:
+      size: medium
+      containers.db:
+        image: docker.io/library/postgres:17.2
+        resources:
+          limits:
+            memory: 1Gi
+    documentSelector:
+      path: metadata.name
+      value: hello
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.memory
+          value: 1536Mi
+
+  - it: leaves a container's own numbers alone
+    template: templates/deployment.yaml
+    set:
+      containers.hello.resources:
+        requests:
+          cpu: 250m
+          memory: 256Mi
+        limits:
+          memory: 768Mi
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              memory: 768Mi

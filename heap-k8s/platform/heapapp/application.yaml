@@ -1,0 +1,34 @@
+# The HeapApp and HeapSandbox kinds (kro definitions), who may use them, and the
+# two admission policies. README.md says how a Recurser uses them.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: heapapp
+  namespace: argocd
+  annotations:
+    # After kro (wave -2), whose chart brings the ResourceGraphDefinition CRD.
+    argocd.argoproj.io/sync-wave: "-1"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+  sources:
+    - repoURL: ${LAB_GIT_URL}
+      targetRevision: main
+      path: platform/heapapp/manifests
+    # HeapSandbox, with a small app's numbers.
+    - repoURL: ${LAB_GIT_URL}
+      targetRevision: main
+      path: platform/heapapp/chart
+      helm:
+        releaseName: heapsandbox
+        valueFiles:
+          - /charts/rc-app-template/platform.yaml
+  destination:
+    server: https://kubernetes.default.svc
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true

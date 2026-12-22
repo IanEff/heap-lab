@@ -1,0 +1,43 @@
+{{- $platform := .Files.Get "platform.yaml" | fromYaml }}
+{{- $public := list }}
+{{- range $name, $container := .Values.containers }}
+{{- if has "rc_public_url" (splitList "," (include "app.access" $container)) }}{{ $public = append $public $name }}{{ end }}
+{{- end }}
+{{- range $name := $public }}
+{{- $container := get $.Values.containers $name }}
+{{- if not (hasKey ($container.ports | default dict) "http") }}
+{{- fail (printf "containers.%s.access: rc_public_url needs a port named http" $name) }}
+{{- end }}
+{{- $label := $.Release.Name }}
+{{- if gt (len $public) 1 }}
+{{- $label = printf "%s-%s" $name $.Release.Name }}
+{{- end }}
+{{- if has $label $platform.platformHosts }}
+{{- fail (printf "containers.%s.access: %s.%s belongs to the platform; name the app's directory something else" $name $label $platform.ingressDomain) }}
+{{- end }}
+{{- $host := printf "%s.%s" $label $platform.ingressDomain }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $name | quote }}
+  annotations:
+    cert-manager.io/cluster-issuer: {{ $platform.clusterIssuer }}
+spec:
+  ingressClassName: {{ $platform.ingressClass }}
+  rules:
+    - host: {{ $host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $name | quote }}
+                port:
+                  name: http
+  tls:
+    - hosts:
+        - {{ $host }}
+      secretName: {{ $name }}-tls
+{{- end }}

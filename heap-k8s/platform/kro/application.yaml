@@ -1,0 +1,37 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kro
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+  sources:
+    # Helm chart in an OCI registry: no oci:// prefix, and no repo Secret for a public registry.
+    - repoURL: registry.k8s.io/kro/charts
+      chart: kro
+      targetRevision: 0.10.0
+      helm:
+        releaseName: kro
+        valueFiles:
+          - $values/platform/kro/values.yaml
+    - repoURL: ${LAB_GIT_URL}
+      targetRevision: main
+      ref: values
+    # The ClusterRole that says what kro may manage.
+    - repoURL: ${LAB_GIT_URL}
+      targetRevision: main
+      path: platform/kro/manifests
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kro-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

@@ -8,7 +8,7 @@
 #
 # Two sources (LAB_ARGO_SOURCE, or the first argument):
 #   lab       heap-k8s/ in this repo, as it stands in the working tree: the
-#             subset of HEAP_K8S the lab can bring to Healthy, with four
+#             subset of HEAP_K8S the lab can bring to Healthy, with three
 #             marked deltas (heap-k8s/README.md). The default.
 #   upstream  all of HEAP_K8S at HEAP_K8S_REF, with only its Heap values
 #             swapped. What Heap will get; on the lab it stops at the findings
@@ -21,6 +21,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 export KUBECONFIG="${KUBE_DIR}/new.yaml"
 [ -f "$KUBECONFIG" ] || error "No new cluster yet (.state/kube/new.yaml)."
 command -v yq >/dev/null || error "yq not found (heap-k8s's bootstrap.sh needs it): brew install yq"
+command -v jq >/dev/null || error "jq not found: brew install jq"
 
 SOURCE="${1:-${LAB_ARGO_SOURCE}}"
 TREE="${STATE_DIR}/heap-k8s-tree"   # what gets published, rendered
@@ -75,7 +76,7 @@ esac
 heap_k8s_render "$TREE"
 
 # Invariant 7: nothing Argo CD applies may name Heap. Comments don't count.
-LEFT=$(_heap_k8s_yaml "$TREE" | xargs grep -nE 'cluster\.recurse\.com|23\.136\.216\.|github\.com/recursecenter/heap-k8s' \
+LEFT=$(_heap_k8s_yaml "$TREE" | xargs grep -nE 'cluster\.recurse\.com|23\.136\.216\.|github\.com[:/]recursecenter/heap-k8s' \
     | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)
 [ -z "$LEFT" ] || { echo "$LEFT" >&2; error "Heap addresses left after the lab's swaps. Add the new one to heap_k8s_placeholders (scripts/lib.sh)."; }
 
@@ -99,12 +100,35 @@ else
     git -C "$WORK" push -q "$(fqdn broome):${BARE}" HEAD:refs/heads/main
     info "Serving $(git -C "$WORK" rev-parse --short HEAD): ${MSG}"
 fi
+REV=$(git -C "$WORK" rev-parse HEAD)
+
+# ── The Secrets heap-k8s names ──────────────────────────────────────────────
+# cluster-config's platform-secrets.yml, every run: on Heap it runs again
+# whenever the vault gains a Secret (ab86d48 added cHeap's), and it changes
+# nothing when there's nothing new. Its output goes to a log, shown on failure.
+step "platform-secrets.yml"
+SECRETS_LOG="${STATE_DIR}/platform-secrets.log"
+bash "${LAB_ROOT}/scripts/play.sh" platform-secrets.yml >"$SECRETS_LOG" 2>&1 \
+    || { tail -20 "$SECRETS_LOG" >&2; error "platform-secrets.yml failed (${SECRETS_LOG})."; }
 
 # ── Argo CD ─────────────────────────────────────────────────────────────────
 if new_kubectl -n argocd get application root >/dev/null 2>&1; then
     step "Asking Argo CD to refresh"
     new_kubectl -n argocd annotate applications --all argocd.argoproj.io/refresh=hard --overwrite >/dev/null
 else
+    # Heap's order (heap-k8s bootstrap/README.md): the Secrets heap-k8s names,
+    # from platform-secrets.yml above, then bootstrap.sh.
+    # bootstrap.sh stores a deploy key for the private GitHub repo as Secret
+    # repo-heap-k8s, and leaves one that already exists alone. The lab's git
+    # server is plain HTTP with no key, so the lab makes that Secret itself:
+    # the repo's URL and nothing else. The lab's own instrument.
+    step "Repo credential repo-heap-k8s for ${LAB_GIT_URL}"
+    new_kubectl create namespace argocd --dry-run=client -o yaml | new_kubectl apply -f - >/dev/null
+    new_kubectl -n argocd create secret generic repo-heap-k8s \
+        --from-literal=type=git --from-literal=url="${LAB_GIT_URL}" \
+        --dry-run=client -o json \
+      | jq '.metadata.labels = {"argocd.argoproj.io/secret-type": "repository", "heap-lab/instrument": "repo-credential"}' \
+      | new_kubectl apply -f - >/dev/null
     # The repo's own script, unchanged. Its guard wants the API's URL; the lab's
     # guard is that KUBECONFIG is .state/kube/new.yaml.
     step "bootstrap/bootstrap.sh"
@@ -113,8 +137,12 @@ else
 fi
 
 # platform/argocd syncs by hand (runbook 4.12), so it's left out of the wait.
-step "Applications (Argo CD keeps going after this; task argo-status to look again)"
+# Until root has compared against the commit just published, everything still
+# reads Synced and Healthy at the old one, so the wait starts there.
+step "Applications at ${REV:0:7} (Argo CD keeps going after this; task argo-status to look again)"
 for i in $(seq 1 60); do
+    seen=$(new_kubectl -n argocd get application root -o jsonpath='{.status.sync.revision}' 2>/dev/null || true)
+    [ "$seen" = "$REV" ] || { pending=1; sleep 10; continue; }
     rows=$(new_kubectl -n argocd get applications --no-headers 2>/dev/null | grep -v '^argocd ' || true)
     apps=$(printf '%s\n' "$rows" | grep -c . || true)
     pending=$(printf '%s\n' "$rows" | grep . | grep -cvE 'Synced +Healthy' || true)

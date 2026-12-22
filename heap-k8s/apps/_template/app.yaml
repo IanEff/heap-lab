@@ -1,0 +1,137 @@
+## To create a new app, copy this file to apps/<name>/app.yaml
+## Optional fields: Are commented out, uncomment to add them
+## Required fields: Replace the default with your own values
+
+## IDs of users with admin access to the namespace.
+## Get yours by running `kubectl auth whoami` or checking the RC directory at
+## https://www.recurse.com/directory/<ID>-<your-name>
+## TODO: document batchmate.id setup
+## In Argo CD, owners can also restart the app and delete what it runs.
+owners:
+  - rc:1234
+
+## CPU and memory are totals across the app's pods. Requested is what they
+## are guaranteed, the limit is what they may grow to before being killed.
+## Storage is the total size of its volumes. Egress is the most each pod may
+## send.
+##
+##   size     CPU requested   memory requested   memory limit   pods   storage   egress
+##   small    0.5             512Mi              1Gi            5      5Gi       50 Mbit/s
+##   medium   1               2Gi                4Gi            10     20Gi      100 Mbit/s
+##   large    2               4Gi                8Gi            20     50Gi      250 Mbit/s
+##
+## Default is small, and the numbers are low on purpose to encourage
+## profiling/monitoring.
+# size: small
+
+## For an app that is heavy in only one dimension, specify small/medium/large on
+## cpu/memory/storage/network.
+# cpu: medium
+# memory: medium
+# storage: medium
+# network: medium
+
+## GPUs for manifests of your own, beside this file. A container asks with its
+## own `gpu` below and needs nothing here.
+# gpu: 1
+
+## What the app runs: one entry per container. The entry's name (`default`
+## here; rename it if you like) becomes the Deployment and the pod label
+## `app: <name>`. An entry only gets a Kubernetes Service if it sets `ports`.
+containers:
+  default:
+
+## Registry, name and a tag or digest. `:latest` and a missing
+## tag are refused, so that a restart never changes what runs.
+    image: docker.io/nginxinc/nginx-unprivileged:1.27-alpine
+
+##     Replace the image's entrypoint or its arguments.
+#     command: ["nginx"]
+#     args: ["-g", "daemon off;"]
+
+##     Environment variables. Quote numbers and booleans. A value can come
+##     from a Secret in your namespace.
+#     env:
+#       LOG_LEVEL: info
+#       PORT: "8080"
+#       API_KEY: {secret: default-secrets, key: api-key}
+
+##     Every key of these Secrets becomes an environment variable.
+#     secrets:
+#       - default-secrets
+
+##     What the container listens on, by name. Pods in your namespace reach
+##     it at default:8080.
+#     ports:
+#       http: 8080
+
+##     Who can reach the ports above. One of these, or a list to combine
+##     them: `access: [cluster, rc_public_url]`.
+##       namespace      only your own containers (the default, and always
+##                      allowed)
+##       cluster        every pod in the cluster, at
+##                      default.app-<name>.svc:8080
+##       rc_public_url  anyone on RC's networks, at
+##                      https://<name>.${LAB_K8S_DOMAIN}, with a
+##                      certificate. Publishes the port named `http`.
+#     access: rc_public_url
+
+##     Containers run without Linux capabilities and can't gain privileges,
+##     so an image that starts as root to bind port 80 or change file
+##     owners won't work; use one that runs as its own user. `user` runs the
+##     container as that numeric user id. Set it when the pod fails with
+##     "image has non-numeric user".
+#     user: 101
+
+##     How to tell the container is up: an HTTP path on the port named
+##     `http`, or `tcp: <port name>` for a container that doesn't speak HTTP.
+##     The other four are optional, shown with their defaults: how long
+##     the container gets to start, how often it is checked after that, how
+##     long one check may take, and how many failed checks in a row restart
+##     it.
+#     probe:
+#       http: /
+#       startSeconds: 300
+#       periodSeconds: 10
+#       timeoutSeconds: 1
+#       failures: 3
+
+##     More than one copy. Not with a `persistent` volume.
+#     replicas: 2
+
+##     Override the default provided from `size` (see above). This specifies
+##     what resources a container is guaranteed (requests) and may grow to
+##     (limits). There is no CPU limit unless you set one (not recommended).
+#     resources:
+#       requests: {cpu: 250m, memory: 256Mi}
+#       limits: {memory: 512Mi}
+
+##     Who gives way when a machine or its GPU is full.
+##       idle       runs on whatever nobody else is using; stopped as soon
+##                  as anything else needs the room (the default)
+##       batch      can be stopped to make room for an always-on app
+##       always-on  for an app RC uses around the clock; kept running
+#     priority: always-on
+
+##     Seconds the container gets to clean up after it is told to stop,
+##     before it is killed. The default is 30.
+#     gracePeriod: 60
+
+##     A GPU for this container.
+#     gpu: 1
+
+##     Directories to mount. `type` is one of:
+##       persistent  survives restarts, for one pod (the default)
+##       shared      survives restarts, mounted by every replica
+##       disposable  survives restarts, for one pod; deleted for good with
+##                   the app, where the other two are archived
+##       scratch     empty space on the machine's own disk, gone with the pod
+#     volumes:
+#       - {name: data, path: /data, size: 2Gi, type: shared}
+#       - {name: cache, path: /cache, size: 1Gi, type: scratch}
+
+## Anything else (a CronJob, a sidecar, a Helm chart, an operator's custom
+## resource) goes beside this file as a manifest. Every other .yaml file in
+## the directory is applied as it is. To build the directory with Kustomize
+## instead, add a kustomization.yaml and set:
+# kustomize: true

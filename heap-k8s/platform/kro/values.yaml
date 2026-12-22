@@ -1,0 +1,8 @@
+# kro may manage only what a ClusterRole labelled
+# rbac.kro.run/aggregate-to-controller: "true" grants it. The default,
+# unrestricted, gives it every verb on every resource.
+rbac:
+  mode: aggregation
+
+deployment:
+  priorityClassName: heap-system

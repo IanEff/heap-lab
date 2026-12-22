@@ -1,0 +1,80 @@
+# Two rules the API server checks before a HeapSandbox or HeapApp is stored.
+# Admins (heap:admins) and the cluster's own service accounts are exempt.
+
+# A HeapSandbox is named u-<your RC id>, and only you may create, change or
+# delete it. Your RC id comes from your login (username rc:<id>).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: heapsandbox-owner
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["heap.recurse.com"]
+        apiVersions: ["*"]
+        resources: ["heapsandboxes"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+  matchConditions:
+    - name: not-admin-or-system
+      expression: >-
+        !('heap:admins' in request.userInfo.groups) &&
+        !request.userInfo.username.startsWith('system:')
+  variables:
+    - name: name
+      expression: "request.operation == 'DELETE' ? oldObject.metadata.name : object.metadata.name"
+  validations:
+    - expression: >-
+        request.userInfo.username.startsWith('rc:') &&
+        variables.name == 'u-' + request.userInfo.username.substring(3)
+      messageExpression: >-
+        'A HeapSandbox is named u-<your RC id>' +
+        (request.userInfo.username.startsWith('rc:') ? ': yours is u-' + request.userInfo.username.substring(3) : '') +
+        '. "' + variables.name + '" is someone else\'s.'
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: heapsandbox-owner
+spec:
+  policyName: heapsandbox-owner
+  validationActions: [Deny]
+---
+# A HeapApp's host is one DNS label under ${LAB_K8S_DOMAIN}, and not one
+# the platform uses. Two people can still pick the same custom host; nothing
+# here can see other HeapApps.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: heapapp-host
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["heap.recurse.com"]
+        apiVersions: ["*"]
+        resources: ["heapapps"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: not-admin-or-system
+      expression: >-
+        !('heap:admins' in request.userInfo.groups) &&
+        !request.userInfo.username.startsWith('system:')
+    - name: has-host
+      expression: "has(object.spec.host) && object.spec.host != ''"
+  validations:
+    - expression: "object.spec.host.matches('^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$')"
+      messageExpression: "'host \"' + object.spec.host + '\" must be one DNS label: lowercase letters, digits and dashes, no dots'"
+    - expression: >-
+        !(object.spec.host in ['argocd', 'grafana', 'prometheus', 'alertmanager', 'loki', 'tempo', 'launch', 'www', 'api'])
+      messageExpression: "'host \"' + object.spec.host + '\" belongs to the platform'"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: heapapp-host
+spec:
+  policyName: heapapp-host
+  validationActions: [Deny]

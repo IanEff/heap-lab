@@ -1,0 +1,97 @@
+# heap-client: a Recurser's laptop, for rehearsing all-aboard (IanEff/all-aboard)
+# against Heap itself. Not part of the lab: it never talks to the lab's VMs,
+# and the lab's scripts never see it. scripts/client.sh creates it from this
+# file and sets cpus, memory and images.
+#
+# The rehearsal: open the onboarding page in Firefox, run `curl ... | sh`, log
+# in to recurse.com through batchmate.id, and land on crosby's API as
+# rc:<RC id>. So the VM has what a Recurser's Linux laptop has and nothing the
+# installer is meant to provide: a desktop, Firefox, curl. No kubectl, no
+# kubelogin, no ~/.kube. The one Heap setting scripts/client.sh may add is
+# HEAP_CA_DATA, and only while the installer's own CA default is empty.
+
+minimumLimaVersion: "2.0.0"
+vmType: "vz"
+os: "Linux"
+cpus: 2
+memory: "3GiB"
+disk: "20GiB"
+
+containerd:
+  system: false
+  user: false
+
+images:
+  - location: "https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-arm64.img"
+    arch: "aarch64"
+  - location: "https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-amd64.img"
+    arch: "x86_64"
+
+# A window on the Mac with the VM's screen: the desktop the browser login
+# runs in. `limactl shell` is the other way in, and over ssh all-aboard picks
+# the device flow.
+video:
+  display: "vz"
+
+# Nothing shared with the Mac: the installer writes ~/.kube and ~/.local/bin,
+# and those have to be the VM's.
+mounts: []
+
+# Lima's default network: NAT through the Mac. Heap's API answers only on
+# RC's network, so the client reaches it when the Mac does (at the hub, with
+# no VPN holding the default route).
+
+# Forward nothing. Lima would otherwise forward kubelogin's callback on
+# localhost:8000 to the Mac, where `task whoami` listens on the same port.
+portForwards:
+  - ignore: true
+    proto: any
+    guestIP: "0.0.0.0"
+  - ignore: true
+    proto: any
+    guestIP: "127.0.0.1"
+
+provision:
+  # Once: a desktop that logs in by itself, and Firefox. at-spi2-core is the
+  # accessibility bus a desktop install has; without it every GTK program,
+  # xdg-open included, prints dbind-WARNING lines in the terminal. Ubuntu 24.04's
+  # Firefox is the snap, as on any Ubuntu laptop. kubelogin opens its login
+  # page with xdg-open, which in an Xfce session asks exo for the preferred
+  # WebBrowser. Ubuntu's default there is debian-sensible-browser, which
+  # wants an x-www-browser this VM doesn't have ("Couldn't find a suitable
+  # web browser!", seen 2026-11-25), so the default becomes firefox, as
+  # Xubuntu ships it. (Don't point x-www-browser at /snap/bin/firefox instead:
+  # snap dispatches on the name it's run as, so that runs snap itself.)
+  - mode: system
+    script: |
+      #!/bin/bash
+      set -eux
+      [ -f /var/lib/heap-lab/client-desktop ] && exit 0
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get update
+      apt-get install -y --no-install-recommends \
+        xserver-xorg xinit dbus-x11 lightdm lightdm-gtk-greeter \
+        xfce4 xfce4-terminal xdg-utils at-spi2-core "linux-modules-extra-$(uname -r)"
+      # The Snap Store sometimes times out this early in the first boot
+      # ("cannot get nonce from store", seen 2026-11-25); try a few times.
+      for i in 1 2 3 4 5; do snap install firefox && break; sleep 15; done
+      snap list firefox
+      # The Firefox snap's desktop plugs bind-mount these from the host. A
+      # desktop Ubuntu has them; a cloud image doesn't, and every launch then
+      # prints "cannot change mount namespace" lines into whatever terminal
+      # started it, which is the installer's (seen 2026-11-25).
+      mkdir -p /usr/local/share/doc /usr/share/cups/doc-root \
+        /usr/share/gimp/2.0/help /usr/share/help /usr/share/javascript \
+        /usr/share/libreoffice/help /usr/share/sphinx_rtd_theme /usr/share/xubuntu-docs
+      sed -i 's/^WebBrowser=.*/WebBrowser=firefox/' /etc/xdg/xfce4/helpers.rc
+      grep -qx 'WebBrowser=firefox' /etc/xdg/xfce4/helpers.rc
+      install -D -m 644 /dev/stdin /etc/lightdm/lightdm.conf.d/50-heap-lab.conf <<'CONF'
+      # heap-lab: log the Lima user straight into Xfce.
+      [Seat:*]
+      autologin-user={{.User}}
+      autologin-session=xfce
+      user-session=xfce
+      CONF
+      systemctl set-default graphical.target
+      mkdir -p /var/lib/heap-lab && touch /var/lib/heap-lab/client-desktop
+      systemctl start lightdm || true

@@ -1,7 +1,8 @@
-# kubectl admins, one User per person. The username is what
-# `kubectl auth whoami` prints: batchmate:sub_... today, rc:<RC id> once
-# batchmate.id sends RC ids, at which point every entry here changes. Argo CD's
-# admins are listed separately, in platform/argocd/values.yaml.
+# kubectl admins. The API server puts every batchmate.id login whose RC id is
+# in cluster-config's admin_rc_ids (roles/users/vars/main.yml, unexpired) into
+# the group heap:admins (the k3s role's k3s_oidc_groups_expression). Add or
+# remove an admin there, not here. Argo CD's admins are listed separately, in
+# platform/argocd/values.yaml.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
@@ -10,7 +11,7 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: cluster-admin
-subjects: []
-#  - apiGroup: rbac.authorization.k8s.io
-#    kind: User
-#    name: batchmate:sub_0123456789abcdef0123456789abcdef   # <name>
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: heap:admins
